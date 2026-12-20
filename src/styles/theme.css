@@ -1,0 +1,46 @@
+:root {
+  /* WASA:BI Core Brand Palette (Navy & Warm Yellow) */
+  --navy-950: #0e1a33;
+  --navy-900: #16274c;
+  --navy-800: #1f3564;
+  --navy-700: #2b457d;
+  --navy-100: #e7ecf7;
+  --navy-50: #f3f6fc;
+
+  --yellow-500: #ffb703;
+  --yellow-400: #ffd15c;
+  --yellow-300: #ffe18c;
+  --yellow-100: #fff6d6;
+
+  /* 2D Surface & Semantic Tokens */
+  --bg-cream: #fffdf6;
+  --bg-card: #ffffff;
+  --text-main: #16274c;
+  --text-muted: #526282;
+  --border-navy: #16274c;
+
+  /* World-Specific Accents (keeping Navy/Yellow coherence) */
+  --priceless-bg: #eef1f5;
+  --priceless-surface: #f8fafc;
+  --priceless-ink: #273244;
+
+  --whatif-bg: #f1f9ee;
+  --whatif-mint: #a7e3b6;
+  --whatif-leaf: #4ea86a;
+
+  /* Typography */
+  --font-display: 'memomentKkukKkuk', 'Jua', 'Nunito', sans-serif;
+  --font-body: 'memomentKkukKkuk', 'Gowun Dodum', 'Nunito', sans-serif;
+
+  /* 2D Tactile Depth */
+  --shadow-2d: 0 5px 0 var(--navy-900);
+  --shadow-2d-sm: 0 3px 0 var(--navy-900);
+  --shadow-2d-yellow: 0 5px 0 #d99300;
+  --radius-xl: 24px;
+  --radius-lg: 18px;
+  --radius-md: 14px;
+  --radius-pill: 999px;
+
+  /* Transition Timing */
+  --ease-smooth: cubic-bezier(0.22, 1, 0.36, 1);
+}

@@ -1,0 +1,102 @@
+@import './styles/theme.css';
+@import './styles/global.css';
+
+@font-face {
+  font-family: 'memomentKkukKkuk';
+  src: url('https://cdn.jsdelivr.net/gh/projectnoonnu/2508-2@1.0/memomentKkukKkuk.woff2') format('woff2');
+  font-weight: normal;
+  font-style: normal;
+  font-display: swap;
+}
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body,
+  button,
+  input,
+  select,
+  textarea,
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6 {
+    font-family: 'memomentKkukKkuk', 'Gowun Dodum', 'Nunito', sans-serif !important;
+  }
+}
+
+/* 명언 텍스트는 손글씨 폰트 제외 (깔끔한 본문 서체 유지) */
+.font-quote,
+.font-quote * {
+  font-family: 'Gowun Dodum', 'Nunito', sans-serif !important;
+}
+
+/* 미니멀 로딩 화면: '코인 분수대' & 잔잔한 물결 애니메이션 */
+@keyframes coinFountainJet {
+  0% {
+    opacity: 0;
+    transform: translate(0px, 18px) scale(0.45) rotate(0deg);
+  }
+  18% {
+    opacity: 1;
+    transform: translate(calc(var(--fx, 0px) * 0.35), calc(var(--fy, -125px) * 0.72)) scale(1.05) rotate(calc(var(--fr, 16deg) * 0.45));
+  }
+  52% {
+    opacity: 1;
+    transform: translate(calc(var(--fx, 0px) * 0.85), var(--fy, -125px)) scale(1) rotate(var(--fr, 16deg));
+  }
+  84% {
+    opacity: 0.82;
+    transform: translate(var(--fx, 0px), calc(var(--fy, -125px) * 0.32)) scale(0.84) rotate(calc(var(--fr, 16deg) * 1.4));
+  }
+  100% {
+    opacity: 0;
+    transform: translate(calc(var(--fx, 0px) * 1.15), 18px) scale(0.58) rotate(calc(var(--fr, 16deg) * 1.7));
+  }
+}
+
+@keyframes fountainDroplet {
+  0% {
+    opacity: 0;
+    transform: translate(0px, 8px) scale(0.5);
+  }
+  30% {
+    opacity: 0.95;
+    transform: translate(calc(var(--dx, 20px) * 0.5), var(--dy, -75px)) scale(1.1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(var(--dx, 20px), 10px) scale(0.4);
+  }
+}
+
+@keyframes waterRipple {
+  0% {
+    opacity: 0;
+    transform: scale(0.48);
+  }
+  30% {
+    opacity: 0.7;
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.65);
+  }
+}
+
+.animate-coin-fountain {
+  animation: coinFountainJet 1.65s cubic-bezier(0.22, 0.61, 0.36, 1) infinite;
+}
+
+.animate-fountain-droplet {
+  animation: fountainDroplet 1.35s ease-out infinite;
+}
+
+.animate-water-ripple {
+  animation: waterRipple 1.65s ease-out infinite;
+}
