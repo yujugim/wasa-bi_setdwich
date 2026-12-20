@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { auth, signInWithEmailAndPassword, createUserWithEmailAndPassword, googleProvider, signInWithPopup } from '../firebase';
+import wasabiLogoImg from '../assets/wasabi-white-logo.png';
 
 export default function AuthScreen() {
   const [email, setEmail] = useState('');
@@ -47,8 +48,13 @@ export default function AuthScreen() {
   return (
     <div className="flex flex-col items-center justify-center min-h-screen bg-[var(--navy-900)] text-white p-4">
       <div className="mb-8 text-center">
-        <h1 className="text-4xl font-extrabold text-[var(--yellow-400)] font-['Jua']">WASA:BI</h1>
-        <p className="text-sm text-gray-300 mt-2">현실에서 배우고, 가상세계에서 경험하다</p>
+        <img
+          src={wasabiLogoImg}
+          alt="WASA:BI"
+          draggable={false}
+          className="h-20 sm:h-24 w-auto mx-auto object-contain drop-shadow-[0_6px_16px_rgba(0,0,0,0.32)] select-none"
+        />
+        <p className="text-sm text-gray-300 mt-3">현실에서 배우고, 가상세계에서 경험하다</p>
       </div>
 
       <div className="w-full max-w-sm bg-white text-gray-900 p-6 rounded-2xl shadow-2xl card-2d">
@@ -113,7 +119,7 @@ export default function AuthScreen() {
             <button 
               type="submit" 
               disabled={loading}
-              className="flex-1 bg-[var(--navy-900)] text-[var(--yellow-400)] py-3 rounded-xl font-bold btn-2d hover:opacity-90 disabled:opacity-50"
+              className="flex-1 bg-[var(--navy-900)] text-white py-3 rounded-xl font-bold btn-2d hover:opacity-90 disabled:opacity-50"
             >
               {loading ? '처리중...' : (isLoginMode ? '로그인' : '가입하기')}
             </button>
