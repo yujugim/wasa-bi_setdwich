@@ -119,8 +119,11 @@ export default function HomeScreen({
           </div>
         </div>
 
-        {/* 중앙 상단에 크게 매달린 나무 표지판 (클릭 불가, 목표 미선택 시 "뭐살래?") */}
-        <HangingWoodSign goal={pinnedGoal} />
+        {/* 중앙 상단에 크게 매달린 나무 표지판 (목표 미선택 시 "뭐살래?" 클릭 → 실생활 경제 이동, 목표 설정 시 클릭 비활성화) */}
+        <HangingWoodSign
+          goal={pinnedGoal}
+          onEmptyClick={() => handleNavigate('realEconomy')}
+        />
       </header>
 
       <main className="relative z-10 flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 pt-32 sm:pt-36 pb-8 grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
@@ -419,10 +422,17 @@ export default function HomeScreen({
                 </span>
                 <button
                   type="button"
-                  onClick={() => setPinnedGoal(null)}
+                  onClick={() => {
+                    setPinnedGoal(null);
+                    try {
+                      localStorage.removeItem('wasabi_real_economy_config_v1');
+                    } catch {
+                      // ignore storage errors
+                    }
+                  }}
                   className="px-3 py-1.5 rounded-full bg-[#fde2e2] hover:bg-[#fbd0d0] text-[#c0504d] text-xs font-bold shrink-0 cursor-pointer"
                 >
-                  표지판 비우기
+                  목표 초기화
                 </button>
               </div>
             )}

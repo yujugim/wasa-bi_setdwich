@@ -264,20 +264,36 @@ export default function RealEconomyScreen({
 
   // -------------------------------------------------------
   // [2] 위시리스트 + 달력 + 현재 용돈 + 소비 일기 전환 상태 (localStorage 영구 저장)
+  //     - 설정에서 목표가 초기화(pinnedGoal 비움)된 경우 초기 입력 화면으로 복귀
   // -------------------------------------------------------
   const savedConfig = useMemo(() => loadSavedConfig(), []);
-  const wasSavedPreviously = Boolean(savedConfig?.isWishlistSaved);
+  const hasPinnedGoal = Boolean(pinnedGoal && pinnedGoal.name && pinnedGoal.name.trim());
+  const wasSavedPreviously = Boolean(savedConfig?.isWishlistSaved && hasPinnedGoal);
+
+  useEffect(() => {
+    if (!hasPinnedGoal && savedConfig?.isWishlistSaved) {
+      try {
+        localStorage.removeItem(REAL_ECONOMY_CONFIG_KEY);
+      } catch {
+        // ignore storage errors
+      }
+    }
+  }, [hasPinnedGoal, savedConfig]);
 
   const [showDiaryMode, setShowDiaryMode] = useState(wasSavedPreviously);
   const [wishlist, setWishlist] = useState(savedConfig?.wishlist || DEFAULT_WISHLIST);
   const [selectedWishId, setSelectedWishId] = useState(
-    savedConfig?.selectedWishId || DEFAULT_WISHLIST[0].id
+    wasSavedPreviously
+      ? savedConfig?.selectedWishId || DEFAULT_WISHLIST[0].id
+      : DEFAULT_WISHLIST[0].id
   );
   const [goalName, setGoalName] = useState(
-    savedConfig?.goalName || pinnedGoal?.name || DEFAULT_WISHLIST[0].name
+    wasSavedPreviously
+      ? savedConfig?.goalName || pinnedGoal?.name || DEFAULT_WISHLIST[0].name
+      : pinnedGoal?.name || DEFAULT_WISHLIST[0].name
   );
   const [goalAmount, setGoalAmount] = useState(
-    Number(savedConfig?.goalAmount) > 0
+    wasSavedPreviously && Number(savedConfig?.goalAmount) > 0
       ? Number(savedConfig.goalAmount)
       : Number(pinnedGoal?.amount) > 0
       ? Number(pinnedGoal.amount)
@@ -288,11 +304,18 @@ export default function RealEconomyScreen({
   // 저축 기간 달력 모달 상태
   const [isCalendarConfigured, setIsCalendarConfigured] = useState(wasSavedPreviously);
   const [showCalendarModal, setShowCalendarModal] = useState(false);
-  const [startDate, setStartDate] = useState(savedConfig?.startDate || todayStr);
-  const [endDate, setEndDate] = useState(() => savedConfig?.endDate || addMonths(todayStr, 6));
+  const [startDate, setStartDate] = useState(
+    wasSavedPreviously ? savedConfig?.startDate || todayStr : todayStr
+  );
+  const [endDate, setEndDate] = useState(() =>
+    wasSavedPreviously ? savedConfig?.endDate || addMonths(todayStr, 6) : addMonths(todayStr, 6)
+  );
   const [calendarMode, setCalendarMode] = useState('end');
   const [calendarMonth, setCalendarMonth] = useState(() => {
-    const endDt = parseLocalDate(savedConfig?.endDate || addMonths(todayStr, 6));
+    const initialEnd = wasSavedPreviously
+      ? savedConfig?.endDate || addMonths(todayStr, 6)
+      : addMonths(todayStr, 6);
+    const endDt = parseLocalDate(initialEnd);
     return { year: endDt.getFullYear(), month: endDt.getMonth() };
   });
 
@@ -300,16 +323,20 @@ export default function RealEconomyScreen({
   const [isAllowanceConfigured, setIsAllowanceConfigured] = useState(wasSavedPreviously);
   const [showAllowanceModal, setShowAllowanceModal] = useState(false);
   const [allowanceIntervalCount, setAllowanceIntervalCount] = useState(
-    savedConfig?.allowanceIntervalCount || 1
+    wasSavedPreviously ? savedConfig?.allowanceIntervalCount || 1 : 1
   );
   const [allowanceIntervalUnit, setAllowanceIntervalUnit] = useState(
-    savedConfig?.allowanceIntervalUnit || 'month'
+    wasSavedPreviously ? savedConfig?.allowanceIntervalUnit || 'month' : 'month'
   );
   const [allowanceAmount, setAllowanceAmount] = useState(
-    savedConfig?.allowanceAmount !== undefined ? savedConfig.allowanceAmount : ''
+    wasSavedPreviously && savedConfig?.allowanceAmount !== undefined
+      ? savedConfig.allowanceAmount
+      : ''
   );
   const [currentMoney, setCurrentMoney] = useState(
-    savedConfig?.currentMoney !== undefined ? savedConfig.currentMoney : ''
+    wasSavedPreviously && savedConfig?.currentMoney !== undefined
+      ? savedConfig.currentMoney
+      : ''
   );
 
   // 소비 일기 상태 (localStorage 저장)
