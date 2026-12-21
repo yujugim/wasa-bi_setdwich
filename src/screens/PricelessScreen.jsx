@@ -2,6 +2,9 @@ import React, { useEffect, useMemo, useState } from 'react';
 import CharacterGuide from '../components/priceless/CharacterGuide';
 import WorldStatusNumberLine from '../components/priceless/WorldStatusNumberLine';
 import FloatingCharacterBuddy from '../components/common/FloatingCharacterBuddy';
+import BgmControl from '../components/common/BgmControl';
+import GoalCelebrationOverlay from '../components/common/GoalCelebrationOverlay';
+import InteractiveTutorialGuide from '../components/common/InteractiveTutorialGuide';
 import { getCharacter } from '../constants/characters';
 import {
   EPISODES,
@@ -15,6 +18,28 @@ import {
 } from '../data/pricelessData';
 
 const PRICELESS_STORAGE_KEY = 'wasabi_priceless_state_v2';
+const VELU_TUTORIAL_KEY = 'wasabi_velu_tutorial_done_v2';
+
+const VELU_TUTORIAL_STEPS = [
+  {
+    key: 'start',
+    title: '에피소드 목록 열기',
+    description: '먼저 [시작하기] 버튼을 눌러 가격 없는 세계의 5부작 에피소드를 확인해 보세요.',
+    actionHint: '반짝이는 [시작하기 →] 버튼을 직접 눌러보세요!',
+  },
+  {
+    key: 'enter_ep1',
+    title: 'EP.01 식수 위기 입장하기',
+    description: '첫 번째 위기인 EP.01에 입장해 단서를 살펴보고 가치(VP %)를 평가해요.',
+    actionHint: '반짝이는 [에피소드 입장] 버튼을 직접 눌러보세요!',
+  },
+  {
+    key: 'crisis',
+    title: '위기 상황 & 힌트 살펴보기',
+    description: '상황을 살펴보며 진행하고, 막힐 땐 우측 하단 캐릭터를 눌러 현실 경제 힌트를 얻어요!',
+    actionHint: '반짝이는 [상황 살펴보기] 버튼을 눌러 체험을 마쳐보세요!',
+  },
+];
 
 function clampWorldAxis(value) {
   return Math.max(WORLD_AXIS_MIN, Math.min(WORLD_AXIS_MAX, value));
@@ -38,12 +63,13 @@ export default function PricelessScreen({
   setCurrentScreen,
   playerName = '탐험가',
   characterId,
+  bgmControl,
 }) {
   const character = getCharacter(characterId);
   const saved = useMemo(() => loadSavedProgress(), []);
 
-  // 화면 뷰 모드: 'intro' (깔끔한 첫 화면) | 'episodes' (5개 에피소드 목록) | 'play' | 'archive' | 'ending'
-  const [viewMode, setViewMode] = useState('intro');
+  // 화면 뷰 모드: 'intro' | 'episodes' | 'play' | 'archive' | 'ending'
+  const [viewMode, setViewMode] = useState(() => saved?.viewMode || 'intro');
 
   // 누적 세계 상태 지표 (0 기준선, -50 ~ +50)
   const [worldStatus, setWorldStatus] = useState(
@@ -52,31 +78,79 @@ export default function PricelessScreen({
   const [lastDeltas, setLastDeltas] = useState(null);
 
   // 진행 상태 및 아카이브 히스토리
-  const [currentEpIndex, setCurrentEpIndex] = useState(0);
-  const [stageIndex, setStageIndex] = useState(0);
+  const [currentEpIndex, setCurrentEpIndex] = useState(() =>
+    typeof saved?.currentEpIndex === 'number' ? saved.currentEpIndex : 0
+  );
+  const [stageIndex, setStageIndex] = useState(() =>
+    typeof saved?.stageIndex === 'number' ? saved.stageIndex : 0
+  );
   const [history, setHistory] = useState(() => saved?.history || []);
 
   // 현재 에피소드 내 플레이어 입력 상태 (0% ~ 100% 백분위)
-  const currentEpisode = EPISODES[currentEpIndex];
-  const [vpPercent, setVpPercent] = useState(50);
-  const [lastVpJudgment, setLastVpJudgment] = useState(null);
-  const [selectedChoice, setSelectedChoice] = useState(null);
+  const currentEpisode = EPISODES[currentEpIndex] || EPISODES[0];
+  const [vpPercent, setVpPercent] = useState(() =>
+    typeof saved?.vpPercent === 'number' ? saved.vpPercent : 50
+  );
+  const [lastVpJudgment, setLastVpJudgment] = useState(() => saved?.lastVpJudgment || null);
+  const [selectedChoice, setSelectedChoice] = useState(() => saved?.selectedChoice || null);
   const [inspectedVarIndex, setInspectedVarIndex] = useState(0);
   const [previousWorldSnapshot, setPreviousWorldSnapshot] = useState(INITIAL_WORLD_STATUS);
 
-  // 우측 하단 캐릭터 클릭 시 열리는 현실 경제 힌트 모달
+  // 우측 하단 캐릭터 클릭 시 열리는 현실 경제 힌트 모달 & 목표 달성 축하
   const [showHintModal, setShowHintModal] = useState(false);
+  const [hasCelebratedAllClear, setHasCelebratedAllClear] = useState(
+    () => Boolean(saved?.hasCelebratedAllClear)
+  );
+  const [showCelebration, setShowCelebration] = useState(false);
+
+  // 1회성 체험형 튜토리얼 상태
+  const [tutorialStep, setTutorialStep] = useState(() => {
+    try {
+      return localStorage.getItem(VELU_TUTORIAL_KEY) === 'true' ? -1 : 0;
+    } catch {
+      return -1;
+    }
+  });
+
+  const finishTutorial = () => {
+    setTutorialStep(-1);
+    try {
+      localStorage.setItem(VELU_TUTORIAL_KEY, 'true');
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   useEffect(() => {
     try {
       localStorage.setItem(
         PRICELESS_STORAGE_KEY,
-        JSON.stringify({ worldStatus, history })
+        JSON.stringify({
+          worldStatus,
+          history,
+          viewMode,
+          currentEpIndex,
+          stageIndex,
+          vpPercent,
+          lastVpJudgment,
+          selectedChoice,
+          hasCelebratedAllClear,
+        })
       );
     } catch {
       // ignore storage errors
     }
-  }, [worldStatus, history]);
+  }, [
+    worldStatus,
+    history,
+    viewMode,
+    currentEpIndex,
+    stageIndex,
+    vpPercent,
+    lastVpJudgment,
+    selectedChoice,
+    hasCelebratedAllClear,
+  ]);
 
   const currentStage = STAGES[stageIndex];
 
@@ -146,7 +220,12 @@ export default function PricelessScreen({
 
     setHistory((prev) => {
       const filtered = prev.filter((item) => item.episodeId !== currentEpisode.id);
-      return [...filtered, record];
+      const nextHistory = [...filtered, record];
+      if (nextHistory.length >= EPISODES.length && !hasCelebratedAllClear) {
+        setHasCelebratedAllClear(true);
+        setShowCelebration(true);
+      }
+      return nextHistory;
     });
 
     // 결과 단계('result', index 5)로 이동
@@ -175,7 +254,7 @@ export default function PricelessScreen({
     if (viewMode === 'intro') {
       return {
         mood: 'neutral',
-        dialogue: `${playerName}, 화폐와 가격표가 사라진 PRICELESS 세계에 온 걸 환영해. 네가 매긴 가치(VP)와 선택이 이 사회의 내일을 결정할 거야.`,
+        dialogue: `${playerName}, 화폐와 가격표가 사라진 VELU 세계에 온 걸 환영해. 네가 매긴 가치(VP)와 선택이 이 사회의 내일을 결정할 거야.`,
       };
     }
     if (viewMode === 'episodes') {
@@ -262,7 +341,7 @@ export default function PricelessScreen({
             >
               <div className="flex items-baseline gap-2">
                 <span className="text-xl sm:text-2xl font-extrabold tracking-wider text-[#3A3D3B]">
-                  PRICELESS
+                  VELU
                 </span>
                 <span className="hidden sm:inline text-xs text-[#737773]">
                   Soft, but Profound.
@@ -321,6 +400,14 @@ export default function PricelessScreen({
             >
               초기화
             </button>
+            {bgmControl && (
+              <BgmControl
+                isPlaying={bgmControl.isPlaying}
+                onToggle={bgmControl.onToggle}
+                volume={bgmControl.volume}
+                onVolumeChange={bgmControl.onVolumeChange}
+              />
+            )}
           </div>
         </div>
       </header>
@@ -363,8 +450,13 @@ export default function PricelessScreen({
 
             <button
               type="button"
-              onClick={() => setViewMode('episodes')}
-              className="min-h-[56px] px-8 py-3.5 rounded-2xl bg-[#3A3D3B] hover:bg-[#4D514E] text-[#F2F0E9] text-base sm:text-lg font-extrabold shadow-sm cursor-pointer shrink-0 transition-all hover:-translate-y-0.5"
+              onClick={() => {
+                if (tutorialStep === 0) setTutorialStep(1);
+                setViewMode('episodes');
+              }}
+              className={`min-h-[56px] px-8 py-3.5 rounded-2xl bg-[#3A3D3B] hover:bg-[#4D514E] text-[#F2F0E9] text-base sm:text-lg font-extrabold shadow-sm cursor-pointer shrink-0 transition-all hover:-translate-y-0.5 ${
+                tutorialStep === 0 ? 'tutorial-spotlight' : ''
+              }`}
             >
               시작하기 →
             </button>
@@ -439,14 +531,17 @@ export default function PricelessScreen({
                     <button
                       type="button"
                       disabled={!isUnlocked}
-                      onClick={() => startEpisode(idx)}
+                      onClick={() => {
+                        if (tutorialStep === 1 && idx === 0) setTutorialStep(2);
+                        startEpisode(idx);
+                      }}
                       className={`w-full min-h-[46px] py-2.5 rounded-2xl text-sm font-extrabold border-2 transition-colors cursor-pointer disabled:cursor-not-allowed ${
                         completedRecord
                           ? 'bg-white border-[#B8C2B3] text-[#3A3D3B] hover:bg-[#F2F0E9]'
                           : isUnlocked
                           ? 'bg-[#C5D1D5] border-[#A7B8BE] text-[#2B302B] hover:brightness-95'
                           : 'bg-[#D9D9D4]/55 border-[#D9D9D4] text-[#7D807D]'
-                      }`}
+                      } ${tutorialStep === 1 && idx === 0 ? 'tutorial-spotlight' : ''}`}
                     >
                       {completedRecord
                         ? '다시 플레이하기'
@@ -524,8 +619,13 @@ export default function PricelessScreen({
                   </button>
                   <button
                     type="button"
-                    onClick={() => setStageIndex(1)}
-                    className="min-h-[48px] px-7 py-3 rounded-2xl bg-[#3A3D3B] text-[#F2F0E9] font-extrabold cursor-pointer"
+                    onClick={() => {
+                      if (tutorialStep === 2) finishTutorial();
+                      setStageIndex(1);
+                    }}
+                    className={`min-h-[48px] px-7 py-3 rounded-2xl bg-[#3A3D3B] text-[#F2F0E9] font-extrabold cursor-pointer ${
+                      tutorialStep === 2 ? 'tutorial-spotlight' : ''
+                    }`}
                   >
                     상황 살펴보기 (위기) →
                   </button>
@@ -1188,7 +1288,7 @@ export default function PricelessScreen({
                     🧭 VP(%) 판단 & 수직선 규칙 힌트
                   </div>
                   <p className="text-sm text-[#3A3D3B] leading-relaxed">
-                    가격이 없는 PRICELESS에서는 <strong>50%</strong>를 평소 기준으로 삼아,
+                    가격이 없는 VELU에서는 <strong>50%</strong>를 평소 기준으로 삼아,
                     귀해져서 가치가 올라갈 때는 <strong>50% 초과(상승)</strong>, 남아돌 때는{' '}
                     <strong>50% 미만(하락)</strong>, 한쪽에 치우치지 않고 양쪽 균형이 맞을 때는{' '}
                     <strong>50% 부근(중간)</strong>으로 판단해 봐!
@@ -1229,6 +1329,30 @@ export default function PricelessScreen({
           </div>
         </div>
       )}
+
+      {/* 체험형 튜토리얼 (실제 화면 버튼을 눌러서 익히기 + 스킵 버튼) */}
+      <InteractiveTutorialGuide
+        isOpen={tutorialStep >= 0 && tutorialStep < VELU_TUTORIAL_STEPS.length}
+        stepIndex={Math.max(0, tutorialStep)}
+        totalSteps={VELU_TUTORIAL_STEPS.length}
+        title={VELU_TUTORIAL_STEPS[Math.max(0, tutorialStep)]?.title}
+        description={VELU_TUTORIAL_STEPS[Math.max(0, tutorialStep)]?.description}
+        actionHint={VELU_TUTORIAL_STEPS[Math.max(0, tutorialStep)]?.actionHint}
+        characterImage={character.image}
+        characterName={character.name}
+        onSkip={finishTutorial}
+      />
+
+      {/* 5부작 완주 목표 달성 축하 애니메이션 (1회성) */}
+      <GoalCelebrationOverlay
+        isOpen={showCelebration}
+        badgeText="VELU 5부작 완주!"
+        title="가격 없는 세계의 균형을 지켜냈어요!"
+        subtitle={`총 ${EPISODES.length}개의 위기를 모두 해결하고 ${endingResult.title}에 도달했어요!`}
+        characterImage={character.image}
+        characterName={character.name}
+        onClose={() => setShowCelebration(false)}
+      />
     </div>
   );
 }

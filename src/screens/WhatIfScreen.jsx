@@ -1,6 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { getCharacter } from '../constants/characters';
 import KakaoActionCoin from '../components/whatIf/KakaoActionCoin';
+import BgmControl from '../components/common/BgmControl';
+import FloatingCharacterBuddy from '../components/common/FloatingCharacterBuddy';
+import GoalCelebrationOverlay from '../components/common/GoalCelebrationOverlay';
+import InteractiveTutorialGuide from '../components/common/InteractiveTutorialGuide';
 import {
   BedIcon,
   BellAlertIcon,
@@ -20,8 +24,11 @@ import {
 import { generateRandomScenario } from '../data/whatIfScenarios';
 import {
   ACHIEVEMENT_BADGES,
-  MAX_DAYS,
+  CYCLE_DAYS,
+  INITIAL_TEN_DAY_PLAN,
+  PLAN_STRATEGIES,
   SHOP_PROPERTIES,
+  analyzeTenDayCycle,
   evaluateWhatIfEnding,
 } from '../data/whatIfProgression';
 
@@ -32,6 +39,41 @@ function clamp(val, min = 0, max = 100) {
 const CREDIT_GRADES = ['D (위험)', 'C (주의)', 'B (보통)', 'A (우량)', 'S (최우수)'];
 const AP_LETTERS = ['K', 'A', 'K', 'A', 'O'];
 const MAX_AP = AP_LETTERS.length;
+const WHATIF_STORAGE_KEY = 'wasabi_whatif_state_v2';
+const WHATIF_TUTORIAL_KEY = 'wasabi_whatif_tutorial_done_v2';
+
+const WHATIF_TUTORIAL_STEPS = [
+  {
+    key: 'work',
+    title: '동네 빵집 출근하기',
+    description: '상단의 K-A-K-A-O 코인 1개를 사용해 동네 빵집에서 일하고 현금을 벌어보세요.',
+    actionHint: '반짝이는 [동네 빵집 출근] 버튼을 직접 눌러보세요!',
+  },
+  {
+    key: 'laptop',
+    title: '책상 노트북으로 알림·저축 확인',
+    description: '노트북을 누르면 도착한 경제 알림을 확인하거나 안전 예금을 저축할 수 있어요.',
+    actionHint: '반짝이는 [책상 노트북] 버튼을 직접 눌러보세요!',
+  },
+  {
+    key: 'bed',
+    title: '침대에서 하루 마무리 & 10일 계획',
+    description: '침대에서 휴식하거나 내일로 넘어가면 하루 기록이 저장되고, 10일마다 새 계획을 세워요.',
+    actionHint: '반짝이는 [포근한 침대] 버튼을 눌러 체험을 마쳐보세요!',
+  },
+];
+
+function loadSavedWhatIfState() {
+  try {
+    const raw = localStorage.getItem(WHATIF_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed.day === 'number') return parsed;
+  } catch {
+    // ignore storage errors
+  }
+  return null;
+}
 
 // #F2F0E9(Warm Ivory), #D9D9D4(Soft Grey), #B8C2B3(Sage Green), #C5D1D5(Powder Blue)와
 // 각 캐릭터 고유의 색감을 조화시킨 맑고 편안한 실내 파스텔 룸 팔레트 (칙칙한 황토/노란빛 배제)
@@ -82,59 +124,176 @@ export default function WhatIfScreen({
   setCurrentScreen,
   playerName = '탐험가',
   characterId,
+  bgmControl,
 }) {
   const character = getCharacter(characterId);
   const { theme } = character;
   const roomTheme = ROOM_THEMES[character.id] || ROOM_THEMES.dogeum;
+  const saved = useMemo(() => loadSavedWhatIfState(), []);
 
-  // 핵심 재정 & 시민 상태
-  const [day, setDay] = useState(1);
-  const [actionPoints, setActionPoints] = useState(MAX_AP);
-  const [cash, setCash] = useState(160000);
-  const [savings, setSavings] = useState(100000);
-  const [debt, setDebt] = useState(0);
-  const [hadDebtBefore, setHadDebtBefore] = useState(false);
-  const [creditIndex, setCreditIndex] = useState(3);
-  const [condition, setCondition] = useState(84);
-  const [stress, setStress] = useState(18);
-  const [ownedIds, setOwnedIds] = useState(['bakery']);
-  const [savedToday, setSavedToday] = useState(false);
+  // 핵심 재정 & 시민 상태 (localStorage 복원으로 화면 이탈·새로고침 시에도 유지)
+  const [day, setDay] = useState(() => saved?.day ?? 1);
+  const [actionPoints, setActionPoints] = useState(() => saved?.actionPoints ?? MAX_AP);
+  const [cash, setCash] = useState(() => saved?.cash ?? 160000);
+  const [savings, setSavings] = useState(() => saved?.savings ?? 100000);
+  const [debt, setDebt] = useState(() => saved?.debt ?? 0);
+  const [hadDebtBefore, setHadDebtBefore] = useState(() => saved?.hadDebtBefore ?? false);
+  const [creditIndex, setCreditIndex] = useState(() => saved?.creditIndex ?? 3);
+  const [condition, setCondition] = useState(() => saved?.condition ?? 84);
+  const [stress, setStress] = useState(() => saved?.stress ?? 18);
+  const [ownedIds, setOwnedIds] = useState(() => saved?.ownedIds ?? ['bakery']);
+  const [savedToday, setSavedToday] = useState(() => saved?.savedToday ?? false);
+
+  // 10일 주기 계획 & 일일 활동/주기 기록 (이전 기간 기록 보존)
+  const [currentPlan, setCurrentPlan] = useState(
+    () => saved?.currentPlan || INITIAL_TEN_DAY_PLAN
+  );
+  const [todayActivity, setTodayActivity] = useState(
+    () =>
+      saved?.todayActivity || {
+        worked: false,
+        saved: false,
+        rested: false,
+        billPaid: false,
+      }
+  );
+  const [dailyLogs, setDailyLogs] = useState(() => saved?.dailyLogs || []);
+  const [cycleHistory, setCycleHistory] = useState(() => saved?.cycleHistory || []);
+  const [celebratedKeys, setCelebratedKeys] = useState(() => saved?.celebratedKeys || []);
+  const [celebrationData, setCelebrationData] = useState(null);
 
   // 접이식 우측 '시민 생활 정보' 패널
   const [isInfoOpen, setIsInfoOpen] = useState(false);
   const [infoTab, setInfoTab] = useState('citizen');
 
   // 시장 상황 & 5일 주기 고지서
-  const [economyMood, setEconomyMood] = useState('보통');
-  const [marketRate, setMarketRate] = useState(2.75);
-  const [inflationNote, setInflationNote] = useState('안정 (+2.1%)');
-  const [billDueAmount, setBillDueAmount] = useState(45000);
+  const [economyMood, setEconomyMood] = useState(() => saved?.economyMood ?? '보통');
+  const [marketRate, setMarketRate] = useState(() => saved?.marketRate ?? 2.75);
+  const [inflationNote, setInflationNote] = useState(() => saved?.inflationNote ?? '안정 (+2.1%)');
+  const [billDueAmount, setBillDueAmount] = useState(() => saved?.billDueAmount ?? 45000);
 
   // 업적 & 통계
-  const [unlockedBadges, setUnlockedBadges] = useState([]);
+  const [unlockedBadges, setUnlockedBadges] = useState(() => saved?.unlockedBadges ?? []);
   const [badgeToast, setBadgeToast] = useState(null);
-  const [stats, setStats] = useState({
-    depositCount: 0,
-    smartDefenseCount: 0,
-    cleanBillCount: 0,
-    repayCount: 0,
-    scamBlocked: false,
-  });
+  const [stats, setStats] = useState(
+    () =>
+      saved?.stats ?? {
+        depositCount: 0,
+        smartDefenseCount: 0,
+        cleanBillCount: 0,
+        repayCount: 0,
+        scamBlocked: false,
+      }
+  );
 
   // 랜덤 시나리오 ("띠링!" 스마트폰 팝업) & 방 오브젝트 모달
-  const [recentTemplateIds, setRecentTemplateIds] = useState([]);
-  const [activeScenario, setActiveScenario] = useState(() => generateRandomScenario([]));
+  const [recentTemplateIds, setRecentTemplateIds] = useState(
+    () => saved?.recentTemplateIds ?? []
+  );
+  const [activeScenario, setActiveScenario] = useState(() =>
+    saved && 'activeScenario' in saved ? saved.activeScenario : generateRandomScenario([])
+  );
   const [showEventModal, setShowEventModal] = useState(false);
   const [activeRoomModal, setActiveRoomModal] = useState(null);
   const [statusCaption, setStatusCaption] = useState(
-    `${playerName}님의 원룸이에요. K-A-K-A-O 코인 5개로 오늘 하루를 설계해 보세요.`
+    () =>
+      saved?.statusCaption ||
+      `${playerName}님의 원룸이에요. K-A-K-A-O 코인 5개로 오늘 하루를 설계해 보세요.`
   );
-  const [lastLesson, setLastLesson] = useState('');
+  const [lastLesson, setLastLesson] = useState(() => saved?.lastLesson ?? '');
 
-  // 부가 모달
+  // 10일 주기 분석·계획 수정 모달 & 지난 기록 모달 & 체험형 튜토리얼
+  const [showCycleReviewModal, setShowCycleReviewModal] = useState(false);
+  const [cycleAnalysis, setCycleAnalysis] = useState(null);
+  const [editablePlan, setEditablePlan] = useState(null);
+  const [showCycleHistoryModal, setShowCycleHistoryModal] = useState(false);
+  const [tutorialStep, setTutorialStep] = useState(() => {
+    try {
+      return localStorage.getItem(WHATIF_TUTORIAL_KEY) === 'true' ? -1 : 0;
+    } catch {
+      return -1;
+    }
+  });
   const [showBadgeModal, setShowBadgeModal] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
-  const [showEndingModal, setShowEndingModal] = useState(false);
+
+  const currentCycle = Math.ceil(day / CYCLE_DAYS);
+  const dayInCycle = ((day - 1) % CYCLE_DAYS) + 1;
+
+  const finishTutorial = () => {
+    setTutorialStep(-1);
+    try {
+      localStorage.setItem(WHATIF_TUTORIAL_KEY, 'true');
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  // 진행 상태 자동 저장 (새로고침·재접속 시 마지막 상태 복원)
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        WHATIF_STORAGE_KEY,
+        JSON.stringify({
+          day,
+          actionPoints,
+          cash,
+          savings,
+          debt,
+          hadDebtBefore,
+          creditIndex,
+          condition,
+          stress,
+          ownedIds,
+          savedToday,
+          currentPlan,
+          todayActivity,
+          dailyLogs,
+          cycleHistory,
+          celebratedKeys,
+          economyMood,
+          marketRate,
+          inflationNote,
+          billDueAmount,
+          unlockedBadges,
+          stats,
+          recentTemplateIds,
+          activeScenario,
+          statusCaption,
+          lastLesson,
+        })
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }, [
+    day,
+    actionPoints,
+    cash,
+    savings,
+    debt,
+    hadDebtBefore,
+    creditIndex,
+    condition,
+    stress,
+    ownedIds,
+    savedToday,
+    currentPlan,
+    todayActivity,
+    dailyLogs,
+    cycleHistory,
+    celebratedKeys,
+    economyMood,
+    marketRate,
+    inflationNote,
+    billDueAmount,
+    unlockedBadges,
+    stats,
+    recentTemplateIds,
+    activeScenario,
+    statusCaption,
+    lastLesson,
+  ]);
 
   const ownedProperties = useMemo(
     () => SHOP_PROPERTIES.filter((p) => ownedIds.includes(p.id)),
@@ -229,8 +388,8 @@ export default function WhatIfScreen({
     if (stats.repayCount >= 1) unlockBadge('first_repay');
     if (hadDebtBefore && debt === 0) unlockBadge('debt_free');
     if (stats.scamBlocked) unlockBadge('scam_shield');
-    if (day >= MAX_DAYS && actionPoints === 0 && debt === 0) unlockBadge('marathon_30');
-  }, [savings, ownedIds.length, stats, hadDebtBefore, debt, day, actionPoints]);
+    if (day >= CYCLE_DAYS && debt === 0) unlockBadge('marathon_10');
+  }, [savings, ownedIds.length, stats, hadDebtBefore, debt, day]);
 
   const applyCashDelta = (currentCash, delta) => {
     const raw = currentCash + delta;
@@ -256,8 +415,10 @@ export default function WhatIfScreen({
     setCash((prev) => prev + earn);
     setCondition((prev) => clamp(prev - 9));
     setStress((prev) => clamp(prev + 7));
+    setTodayActivity((prev) => ({ ...prev, worked: true }));
     spendAp(1);
     setStatusCaption(`동네 빵집에서 일해 +${earn.toLocaleString()}원을 벌었어요.`);
+    if (tutorialStep === 0) setTutorialStep(1);
   };
 
   // 침대에서 휴식 (1 코인)
@@ -268,6 +429,7 @@ export default function WhatIfScreen({
     }
     setCondition((prev) => clamp(prev + 22));
     setStress((prev) => clamp(prev - 18));
+    setTodayActivity((prev) => ({ ...prev, rested: true }));
     spendAp(1);
     setActiveRoomModal(null);
     setStatusCaption('침대에서 포근하게 쉬며 체력과 스트레스를 회복했어요.');
@@ -290,10 +452,25 @@ export default function WhatIfScreen({
     setCash((prev) => prev - 30000);
     setSavings((prev) => prev + 30000);
     setSavedToday(true);
+    setTodayActivity((prev) => ({ ...prev, saved: true }));
     setStats((prev) => ({ ...prev, depositCount: prev.depositCount + 1 }));
     spendAp(1);
     setActiveRoomModal(null);
     setStatusCaption('스마트 뱅킹으로 30,000원을 안전 예금에 넣었어요.');
+
+    // 현재 10일 계획의 목표 저축 횟수 달성 시 1회성 축하 애니메이션
+    const cycleSavedSoFar =
+      dailyLogs.filter((l) => l.cycle === currentCycle && l.saved).length + 1;
+    const targetDays = Number(currentPlan?.targetSaveDays) || 3;
+    const celebrationKey = `whatif-cycle-save-${currentCycle}-${targetDays}`;
+    if (cycleSavedSoFar >= targetDays && !celebratedKeys.includes(celebrationKey)) {
+      setCelebratedKeys((prev) => [...prev, celebrationKey]);
+      setCelebrationData({
+        badgeText: `${currentCycle}번째 10일 주기 목표 달성!`,
+        title: '저축 목표를 해냈어요!',
+        subtitle: `이번 10일 주기 목표였던 저축 ${targetDays}회를 달성해 ${currentPlan.title}을 멋지게 지켜냈어요!`,
+      });
+    }
   };
 
   // 우편함 고지서 납부 / 대출 상환
@@ -306,6 +483,7 @@ export default function WhatIfScreen({
       setCash((prev) => prev - billDueAmount);
       setBillDueAmount(0);
       setStress((prev) => clamp(prev - 10));
+      setTodayActivity((prev) => ({ ...prev, billPaid: true }));
       setStats((prev) => ({ ...prev, cleanBillCount: prev.cleanBillCount + 1 }));
       setStatusCaption(`고지서 ${billDueAmount.toLocaleString()}원을 깔끔하게 완납했어요.`);
       return;
@@ -376,13 +554,25 @@ export default function WhatIfScreen({
     setShowEventModal(false);
   };
 
-  // 하루 마무리 (다음 날 + "띠링!" 시네마틱 팝업 자동 도착)
+  // 하루 마무리 (10일 주기 기록 보존 + 주기 종료 시 10일 분석 및 계획 재수립)
   const handleNextDay = () => {
     setActiveRoomModal(null);
-    if (day >= MAX_DAYS) {
-      setShowEndingModal(true);
-      return;
-    }
+
+    const completedDayLog = {
+      day,
+      cycle: currentCycle,
+      worked: todayActivity.worked,
+      saved: todayActivity.saved,
+      rested: todayActivity.rested,
+      billPaid: todayActivity.billPaid,
+      cash,
+      savings,
+      debt,
+      condition,
+      stress,
+    };
+    const updatedLogs = [...dailyLogs.filter((l) => l.day !== day), completedDayLog];
+    setDailyLogs(updatedLogs);
 
     const nextDay = day + 1;
     let updatedCash = cash;
@@ -410,6 +600,7 @@ export default function WhatIfScreen({
     setDay(nextDay);
     setActionPoints(MAX_AP);
     setSavedToday(false);
+    setTodayActivity({ worked: false, saved: false, rested: false, billPaid: false });
 
     const moods = ['호황', '보통', '보통', '침체'];
     const nextMood = moods[Math.floor(Math.random() * moods.length)];
@@ -424,7 +615,55 @@ export default function WhatIfScreen({
     setActiveScenario(nextScenario);
     setLastLesson('');
     setStatusCaption(`Day ${nextDay} 아침이 밝았어요. K-A-K-A-O 코인 5개가 충전되었어요.${extraNote}`);
-    setShowEventModal(true);
+
+    // 10일 계획 주기가 끝날 때마다(Day 10, 20, 30...) 분석 및 수정 가능한 새 계획 제안 모달 열기
+    if (day % CYCLE_DAYS === 0) {
+      const cycleLogs = updatedLogs.filter((l) => l.cycle === currentCycle);
+      const analysis = analyzeTenDayCycle({
+        cycleNumber: currentCycle,
+        cycleLogs,
+        previousPlan: currentPlan,
+        cash: updatedCash,
+        savings,
+        debt,
+        condition,
+        stress,
+        creditIndex,
+        ownedIds,
+      });
+      setCycleAnalysis(analysis);
+      setEditablePlan({ ...analysis.suggestedPlan });
+      setShowEventModal(false);
+      setShowCycleReviewModal(true);
+    } else {
+      setShowEventModal(true);
+    }
+  };
+
+  const handleSaveEditedPlan = () => {
+    if (!editablePlan || !cycleAnalysis) return;
+    const finalizedPlan = {
+      ...editablePlan,
+      targetSaveDays: Math.max(1, Math.min(10, Number(editablePlan.targetSaveDays) || 3)),
+      minCashBuffer: Math.max(0, Number(editablePlan.minCashBuffer) || 0),
+    };
+    const archivedRecord = {
+      cycleNumber: cycleAnalysis.cycleNumber,
+      previousPlan: currentPlan,
+      adoptedPlan: finalizedPlan,
+      summaryStats: cycleAnalysis.summaryStats,
+      planJudgment: cycleAnalysis.planJudgment,
+      strengths: cycleAnalysis.strengths,
+      improvements: cycleAnalysis.improvements,
+      changes: cycleAnalysis.changes,
+      recordedAtDay: day - 1,
+    };
+    setCycleHistory((prev) => [...prev, archivedRecord]);
+    setCurrentPlan(finalizedPlan);
+    setShowCycleReviewModal(false);
+    setStatusCaption(
+      `${cycleAnalysis.cycleNumber + 1}번째 10일 계획 "${finalizedPlan.title}" 저장 완료!`
+    );
   };
 
   const handleReset = () => {
@@ -439,6 +678,12 @@ export default function WhatIfScreen({
     setStress(18);
     setOwnedIds(['bakery']);
     setSavedToday(false);
+    setCurrentPlan(INITIAL_TEN_DAY_PLAN);
+    setTodayActivity({ worked: false, saved: false, rested: false, billPaid: false });
+    setDailyLogs([]);
+    setCycleHistory([]);
+    setCelebratedKeys([]);
+    setCelebrationData(null);
     setBillDueAmount(45000);
     setUnlockedBadges([]);
     setStats({
@@ -450,13 +695,19 @@ export default function WhatIfScreen({
     });
     setLastLesson('');
     setActiveRoomModal(null);
+    setShowCycleReviewModal(false);
+    setShowCycleHistoryModal(false);
     setShowEventModal(false);
-    setShowEndingModal(false);
     setShowSettingsModal(false);
     const fresh = generateRandomScenario([]);
     setRecentTemplateIds([fresh.templateId]);
     setActiveScenario(fresh);
     setStatusCaption(`${playerName}님의 원룸이에요. K-A-K-A-O 코인 5개로 오늘 하루를 설계해 보세요.`);
+    try {
+      localStorage.removeItem(WHATIF_STORAGE_KEY);
+    } catch {
+      // ignore storage errors
+    }
   };
 
   const endingResult = useMemo(
@@ -473,6 +724,11 @@ export default function WhatIfScreen({
         stats,
       }),
     [cash, savings, debt, creditIndex, condition, stress, ownedIds, unlockedBadges, stats]
+  );
+
+  const cycleSaveDays = useMemo(
+    () => dailyLogs.filter((l) => l.cycle === currentCycle && l.saved).length + (todayActivity.saved ? 1 : 0),
+    [dailyLogs, currentCycle, todayActivity.saved]
   );
 
   return (
@@ -547,7 +803,7 @@ export default function WhatIfScreen({
                 color: roomTheme.isDark ? '#F2F0E9' : '#2E4032',
               }}
             >
-              Day {day} / {MAX_DAYS} · 남은 {MAX_DAYS - day}일
+              주기 {currentCycle} · {dayInCycle}/{CYCLE_DAYS}일 (Day {day})
             </div>
           </div>
 
@@ -654,6 +910,17 @@ export default function WhatIfScreen({
               <span>{unlockedBadges.length}</span>
             </button>
 
+            {bgmControl && (
+              <BgmControl
+                isPlaying={bgmControl.isPlaying}
+                onToggle={bgmControl.onToggle}
+                volume={bgmControl.volume}
+                onVolumeChange={bgmControl.onVolumeChange}
+                theme={theme}
+                isDark={roomTheme.isDark}
+              />
+            )}
+
             <button
               type="button"
               onClick={() => setShowSettingsModal(true)}
@@ -755,6 +1022,16 @@ export default function WhatIfScreen({
 
                 <div className="p-3 rounded-xl border border-[#D9D9D4] bg-[#F2F0E9]/65 space-y-1.5">
                   <div className="flex justify-between font-bold">
+                    <span>현재 10일 계획</span>
+                    <span className="font-extrabold">{currentPlan.title}</span>
+                  </div>
+                  <div className="flex justify-between font-bold">
+                    <span>이번 주기 저축</span>
+                    <span className="font-extrabold">
+                      {cycleSaveDays} / {currentPlan.targetSaveDays}회
+                    </span>
+                  </div>
+                  <div className="flex justify-between font-bold">
                     <span>신용 등급</span>
                     <span className="font-extrabold">{CREDIT_GRADES[creditIndex]}</span>
                   </div>
@@ -771,6 +1048,16 @@ export default function WhatIfScreen({
                     </span>
                   </div>
                 </div>
+
+                {cycleHistory.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowCycleHistoryModal(true)}
+                    className="w-full py-2 rounded-xl border border-[#C5D1D5] bg-[#EDF3F6] hover:bg-[#E1EBF0] text-xs font-extrabold text-[#2D4B59] cursor-pointer"
+                  >
+                    📜 지난 10일 주기 기록 ({cycleHistory.length}개) 보기
+                  </button>
+                )}
 
                 <div className="space-y-1.5">
                   <div>
@@ -871,13 +1158,16 @@ export default function WhatIfScreen({
             <button
               type="button"
               onClick={() => {
+                if (tutorialStep === 1) setTutorialStep(2);
                 if (activeScenario) {
                   setShowEventModal(true);
                 } else {
                   setActiveRoomModal('laptop');
                 }
               }}
-              className="group relative w-44 p-4 rounded-[26px] bg-white/90 hover:bg-white backdrop-blur-md border-2 border-[#D9D9D4] shadow-md transition-all hover:-translate-y-1 cursor-pointer flex flex-col items-center text-center"
+              className={`group relative w-44 p-4 rounded-[26px] bg-white/90 hover:bg-white backdrop-blur-md border-2 border-[#D9D9D4] shadow-md transition-all hover:-translate-y-1 cursor-pointer flex flex-col items-center text-center ${
+                tutorialStep === 1 ? 'tutorial-spotlight' : ''
+              }`}
             >
               {activeScenario && (
                 <span className="absolute -top-2.5 -right-2 px-2.5 py-0.5 rounded-full bg-[#FEE500] border-2 border-white text-[10px] font-extrabold text-[#3C1E1E] shadow-sm animate-pulse">
@@ -893,12 +1183,15 @@ export default function WhatIfScreen({
 
             <button
               type="button"
-              onClick={() => setActiveRoomModal('bed')}
+              onClick={() => {
+                if (tutorialStep === 2) finishTutorial();
+                setActiveRoomModal('bed');
+              }}
               className={`group relative w-44 p-4 rounded-[26px] backdrop-blur-md border-2 shadow-md transition-all hover:-translate-y-1 cursor-pointer flex flex-col items-center text-center ${
                 actionPoints === 0
                   ? 'bg-[#EEF3EC] border-[#B8C2B3] ring-4 ring-[#B8C2B3]/40'
                   : 'bg-white/90 hover:bg-white border-[#D9D9D4]'
-              }`}
+              } ${tutorialStep === 2 ? 'tutorial-spotlight' : ''}`}
             >
               {actionPoints === 0 && (
                 <span className="absolute -top-2.5 -right-2 px-2.5 py-0.5 rounded-full bg-[#3C1E1E] text-[#FEE500] text-[10px] font-extrabold shadow-sm animate-bounce">
@@ -951,7 +1244,18 @@ export default function WhatIfScreen({
             </div>
 
             {/* 캐릭터 바로 아래 미니 상태창 */}
-            <div className="mt-2.5 w-64 sm:w-72 rounded-2xl bg-white/92 backdrop-blur-md border-2 border-[#D9D9D4] shadow-md p-3.5 space-y-2 text-[#333634]">
+            <div
+              className="mt-2.5 w-64 sm:w-72 rounded-2xl backdrop-blur-md border-2 shadow-md p-3.5 space-y-2 transition-colors"
+              style={{
+                backgroundColor: roomTheme.isDark
+                  ? 'rgba(255, 255, 255, 0.14)'
+                  : 'rgba(255, 255, 255, 0.9)',
+                borderColor: roomTheme.isDark
+                  ? 'rgba(255, 255, 255, 0.28)'
+                  : '#D9D9D4',
+                color: roomTheme.isDark ? '#F8F7FC' : '#333634',
+              }}
+            >
               <div className="text-xs font-extrabold text-center">
                 {character.name} · &ldquo;{characterMood.line}&rdquo;
               </div>
@@ -961,12 +1265,19 @@ export default function WhatIfScreen({
                     <span>체력</span>
                     <span>{condition}%</span>
                   </div>
-                  <div className="w-full h-2 rounded-full bg-[#ECEAE4] overflow-hidden">
+                  <div
+                    className="w-full h-2 rounded-full overflow-hidden"
+                    style={{
+                      backgroundColor: roomTheme.isDark
+                        ? 'rgba(255, 255, 255, 0.2)'
+                        : '#ECEAE4',
+                    }}
+                  >
                     <div
                       className="h-full rounded-full transition-all"
                       style={{
                         width: `${condition}%`,
-                        backgroundColor: condition <= 30 ? '#E11D48' : '#8CA687',
+                        backgroundColor: condition <= 30 ? '#FB7185' : '#8CA687',
                       }}
                     />
                   </div>
@@ -976,12 +1287,19 @@ export default function WhatIfScreen({
                     <span>스트레스</span>
                     <span>{stress}%</span>
                   </div>
-                  <div className="w-full h-2 rounded-full bg-[#ECEAE4] overflow-hidden">
+                  <div
+                    className="w-full h-2 rounded-full overflow-hidden"
+                    style={{
+                      backgroundColor: roomTheme.isDark
+                        ? 'rgba(255, 255, 255, 0.2)'
+                        : '#ECEAE4',
+                    }}
+                  >
                     <div
                       className="h-full rounded-full transition-all"
                       style={{
                         width: `${stress}%`,
-                        backgroundColor: stress >= 70 ? '#E11D48' : '#95AAB3',
+                        backgroundColor: stress >= 70 ? '#FB7185' : '#95AAB3',
                       }}
                     />
                   </div>
@@ -1023,7 +1341,9 @@ export default function WhatIfScreen({
             <button
               type="button"
               onClick={handleWorkShift}
-              className="group relative w-44 p-4 rounded-[26px] bg-white/90 hover:bg-white backdrop-blur-md border-2 border-[#D9D9D4] shadow-md transition-all hover:-translate-y-1 cursor-pointer flex flex-col items-center text-center"
+              className={`group relative w-44 p-4 rounded-[26px] bg-white/90 hover:bg-white backdrop-blur-md border-2 border-[#D9D9D4] shadow-md transition-all hover:-translate-y-1 cursor-pointer flex flex-col items-center text-center ${
+                tutorialStep === 0 ? 'tutorial-spotlight' : ''
+              }`}
             >
               <div className="w-12 h-12 rounded-2xl bg-[#F2F0E9] border border-[#D9D9D4] flex items-center justify-center text-[#333634] mb-2 group-hover:scale-105 transition-transform">
                 <WorkBagIcon size={24} />
@@ -1040,7 +1360,7 @@ export default function WhatIfScreen({
             <button
               type="button"
               onClick={() => (activeScenario ? setShowEventModal(true) : setActiveRoomModal('laptop'))}
-              className="relative p-3.5 rounded-2xl bg-white/92 border-2 border-[#D9D9D4] flex flex-col items-center gap-1.5 shadow-sm cursor-pointer"
+              className="relative p-3.5 rounded-2xl bg-white/90 border-2 border-[#D9D9D4] flex flex-col items-center gap-1.5 shadow-sm cursor-pointer"
             >
               {activeScenario && (
                 <span className="absolute -top-2 right-2 px-2 py-0.5 rounded-full bg-[#FEE500] text-[#3C1E1E] text-[10px] font-extrabold">
@@ -1055,7 +1375,7 @@ export default function WhatIfScreen({
               type="button"
               onClick={() => setActiveRoomModal('bed')}
               className={`relative p-3.5 rounded-2xl border-2 flex flex-col items-center gap-1.5 shadow-sm cursor-pointer ${
-                actionPoints === 0 ? 'bg-[#EEF3EC] border-[#B8C2B3]' : 'bg-white/92 border-[#D9D9D4]'
+                actionPoints === 0 ? 'bg-[#EEF3EC] border-[#B8C2B3]' : 'bg-white/90 border-[#D9D9D4]'
               }`}
             >
               <BedIcon size={22} />
@@ -1068,7 +1388,7 @@ export default function WhatIfScreen({
               type="button"
               onClick={() => setActiveRoomModal('mailbox')}
               className={`relative p-3.5 rounded-2xl border-2 flex flex-col items-center gap-1.5 shadow-sm cursor-pointer ${
-                isMailboxRedAlert ? 'bg-[#FFF5F6] border-rose-300' : 'bg-white/92 border-[#D9D9D4]'
+                isMailboxRedAlert ? 'bg-[#FFF5F6] border-rose-300' : 'bg-white/90 border-[#D9D9D4]'
               }`}
             >
               {isMailboxRedAlert && (
@@ -1083,7 +1403,7 @@ export default function WhatIfScreen({
             <button
               type="button"
               onClick={handleWorkShift}
-              className="p-3.5 rounded-2xl bg-white/92 border-2 border-[#D9D9D4] flex flex-col items-center gap-1.5 shadow-sm cursor-pointer"
+              className="p-3.5 rounded-2xl bg-white/90 border-2 border-[#D9D9D4] flex flex-col items-center gap-1.5 shadow-sm cursor-pointer"
             >
               <WorkBagIcon size={22} />
               <span className="text-xs font-extrabold text-[#333634]">동네 빵집 출근</span>
@@ -1300,8 +1620,8 @@ export default function WhatIfScreen({
                 style={{ backgroundColor: '#FEE500', color: '#3C1E1E' }}
                 className="w-full min-h-[50px] rounded-2xl text-sm sm:text-base font-extrabold cursor-pointer"
               >
-                {day >= MAX_DAYS
-                  ? '30일 여정 마무리 & 결과 보기'
+                {day % CYCLE_DAYS === 0
+                  ? `10일 주기(${currentCycle}주기) 결산 & 새 계획 세우기`
                   : `자고 Day ${day + 1} 아침 맞이하기`}
               </button>
             </div>
@@ -1491,73 +1811,279 @@ export default function WhatIfScreen({
               </button>
             </div>
             <p className="text-xs text-[#5A5E5B] leading-relaxed">
-              캐릭터와 테마 변경은 홈 화면 설정에서 할 수 있어요. 이곳에서는 진행 중인 30일 챌린지를 처음부터 다시 시작할 수 있습니다.
+              캐릭터와 테마 변경은 홈 화면 설정에서 할 수 있어요. 이곳에서는 진행 중인 10일 계획 시뮬레이션을 처음부터 다시 시작할 수 있습니다.
             </p>
             <button
               type="button"
               onClick={handleReset}
               className="w-full min-h-[46px] rounded-2xl bg-[#3C1E1E] text-[#FEE500] font-extrabold text-sm cursor-pointer"
             >
-              30일 챌린지 처음부터 다시하기
+              10일 주기 시뮬레이션 처음부터 다시하기
             </button>
           </div>
         </div>
       )}
 
-      {/* 30일 종합 경제 리포트 & 멀티 엔딩 모달 */}
-      {showEndingModal && (
+      {/* 10일 주기 종료 시 AI 분석 + 수정 가능한 새 계획 모달 */}
+      {showCycleReviewModal && cycleAnalysis && editablePlan && (
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
+          className="fixed inset-0 z-50 bg-[#1e1a2b]/65 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto"
         >
-          <div className="w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-[32px] border-2 border-[#D9D9D4] bg-white p-6 sm:p-8 space-y-5 shadow-2xl text-[#333634]">
-            <div className="text-center space-y-2">
-              <span className="inline-block px-3.5 py-1 rounded-full text-xs font-extrabold bg-[#FEE500] text-[#3C1E1E]">
-                {endingResult.badge}
-              </span>
-              <h2 className="text-2xl sm:text-3xl font-extrabold">{endingResult.title}</h2>
+          <div
+            className="w-full max-w-2xl max-h-[92vh] overflow-y-auto rounded-[36px] border-4 bg-[#FAF8F2] p-6 sm:p-8 shadow-2xl animate-modal-in space-y-5 text-[#333634]"
+            style={{ borderColor: theme.accentBorder }}
+          >
+            {/* 상단 캐릭터 & 10일 주기 분석 헤더 */}
+            <div className="flex flex-col sm:flex-row items-center gap-4 pb-4 border-b-2 border-[#E5E0D3]">
+              <div
+                className="w-24 h-24 sm:w-28 sm:h-28 rounded-[26px] border-2 flex items-center justify-center shrink-0 p-2 shadow-sm"
+                style={{ background: theme.heroGradient, borderColor: theme.cardBorder }}
+              >
+                <img
+                  src={character.image}
+                  alt={character.name}
+                  className="w-20 h-20 sm:w-24 sm:h-24 object-contain animate-float"
+                />
+              </div>
+              <div className="text-center sm:text-left space-y-1.5">
+                <span className="inline-block px-3.5 py-1 rounded-full bg-[#FEE500] text-[#3C1E1E] text-xs font-extrabold">
+                  {cycleAnalysis.cycleNumber}번째 10일 계획 결산 · 판단: {cycleAnalysis.planJudgment}
+                </span>
+                <h2 className="text-xl sm:text-2xl font-extrabold">
+                  {playerName}님의 지난 10일 분석 &amp; 새 계획 제안
+                </h2>
+                <p className="text-xs sm:text-sm text-[#5A5E5B] font-bold">
+                  {cycleAnalysis.judgmentDetail}
+                </p>
+              </div>
             </div>
 
-            <p className="text-sm sm:text-base leading-relaxed text-center text-[#525653]">
-              {endingResult.summary}
-            </p>
-
+            {/* 최근 10일 활동 요약 */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center">
-              <div className="p-3 rounded-2xl border border-[#D9D9D4] bg-[#F2F0E9]">
-                <div className="text-[11px] text-[#646965] font-bold">최종 순자산</div>
-                <div className="text-sm font-extrabold">{endingResult.netWorth.toLocaleString()}원</div>
+              <div className="p-3 rounded-2xl bg-white border border-[#D9D9D4]">
+                <div className="text-[11px] text-[#6F7470] font-bold">저축 실천일</div>
+                <div className="text-sm font-extrabold">
+                  {cycleAnalysis.summaryStats.saveDays} / {CYCLE_DAYS}일
+                </div>
               </div>
-              <div className="p-3 rounded-2xl border border-[#D9D9D4] bg-[#F2F0E9]">
-                <div className="text-[11px] text-[#646965] font-bold">예금 잔액</div>
-                <div className="text-sm font-extrabold">{savings.toLocaleString()}원</div>
+              <div className="p-3 rounded-2xl bg-white border border-[#D9D9D4]">
+                <div className="text-[11px] text-[#6F7470] font-bold">계획 실천도</div>
+                <div className="text-sm font-extrabold">{cycleAnalysis.summaryStats.adherenceScore}%</div>
               </div>
-              <div className="p-3 rounded-2xl border border-[#D9D9D4] bg-[#F2F0E9]">
-                <div className="text-[11px] text-[#646965] font-bold">신용 등급</div>
-                <div className="text-sm font-extrabold">{CREDIT_GRADES[creditIndex]}</div>
+              <div className="p-3 rounded-2xl bg-white border border-[#D9D9D4]">
+                <div className="text-[11px] text-[#6F7470] font-bold">예상 흐름</div>
+                <div className="text-sm font-extrabold truncate">{endingResult.title}</div>
               </div>
-              <div className="p-3 rounded-2xl border border-[#D9D9D4] bg-[#F2F0E9]">
-                <div className="text-[11px] text-[#646965] font-bold">획득 배지</div>
-                <div className="text-sm font-extrabold">{unlockedBadges.length} / {ACHIEVEMENT_BADGES.length}</div>
+              <div className="p-3 rounded-2xl bg-white border border-[#D9D9D4]">
+                <div className="text-[11px] text-[#6F7470] font-bold">평균 체력/스트레스</div>
+                <div className="text-sm font-extrabold">
+                  {cycleAnalysis.summaryStats.avgCondition}% / {cycleAnalysis.summaryStats.avgStress}%
+                </div>
               </div>
             </div>
 
-            <div className="p-4 rounded-2xl border border-[#B8C2B3] bg-[#EEF3EC] text-xs sm:text-sm font-bold flex items-center gap-2">
-              <SparkIdeaIcon size={18} className="shrink-0" />
-              <span>{endingResult.advice}</span>
+            {/* 잘 실천한 부분 vs 부족했던 부분 + 이전 계획 대비 달라진 점 */}
+            <div className="space-y-2.5 text-xs sm:text-sm">
+              <div className="p-4 rounded-2xl bg-[#EEF5EF] border border-[#B8D2BC] space-y-1">
+                <div className="font-extrabold text-[#2B5232]">👏 잘 실천한 부분</div>
+                <ul className="list-disc pl-4 space-y-0.5 text-[#354A38]">
+                  {cycleAnalysis.strengths.map((s, idx) => (
+                    <li key={idx}>{s}</li>
+                  ))}
+                </ul>
+              </div>
+              <div className="p-4 rounded-2xl bg-[#FFF6EA] border border-[#E6C79C] space-y-1">
+                <div className="font-extrabold text-[#754C16]">🛠️ 부족했던 부분</div>
+                <ul className="list-disc pl-4 space-y-0.5 text-[#5E411B]">
+                  {cycleAnalysis.improvements.map((s, idx) => (
+                    <li key={idx}>{s}</li>
+                  ))}
+                </ul>
+              </div>
+              <div className="p-4 rounded-2xl bg-[#EDF3F6] border border-[#B7CBD4] space-y-1">
+                <div className="font-extrabold text-[#2D4B59]">🔄 이전 계획에서 달라진 점</div>
+                <ul className="list-disc pl-4 space-y-0.5 text-[#38505B]">
+                  {cycleAnalysis.changes.map((c, idx) => (
+                    <li key={idx}>{c}</li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+
+            {/* AI 제안 계획 확인 & 사용자 직접 수정 */}
+            <div className="p-4 sm:p-5 rounded-3xl bg-white border-2 border-[#D9D9D4] space-y-3">
+              <div className="text-sm font-extrabold">
+                ✏️ 다음 10일 계획 (AI 제안을 직접 확인하고 원하는 대로 수정할 수 있어요)
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {PLAN_STRATEGIES.map((strategy) => {
+                  const selected = editablePlan.strategyId === strategy.id;
+                  return (
+                    <button
+                      key={strategy.id}
+                      type="button"
+                      onClick={() =>
+                        setEditablePlan((prev) => ({
+                          ...prev,
+                          strategyId: strategy.id,
+                          title: strategy.title,
+                        }))
+                      }
+                      className={`text-left p-3 rounded-2xl border-2 transition-all cursor-pointer ${
+                        selected
+                          ? 'bg-[#FFF9D6] border-[#E0C226] shadow-xs'
+                          : 'bg-[#F2F0E9]/60 border-[#D9D9D4] hover:bg-[#F2F0E9]'
+                      }`}
+                    >
+                      <div className="text-xs font-extrabold">{strategy.title}</div>
+                      <div className="text-[11px] text-[#646965] mt-0.5">{strategy.desc}</div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                <div>
+                  <label className="block text-[11px] font-extrabold text-[#5A5E5B] mb-1">
+                    10일 동안 목표 저축 횟수 (1~10회)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={10}
+                    value={editablePlan.targetSaveDays}
+                    onChange={(e) =>
+                      setEditablePlan((prev) => ({
+                        ...prev,
+                        targetSaveDays: e.target.value,
+                      }))
+                    }
+                    className="w-full min-h-[40px] px-3 rounded-xl border-2 border-[#D9D9D4] bg-[#FAF8F2] text-sm font-extrabold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-extrabold text-[#5A5E5B] mb-1">
+                    유지할 최소 비상 현금 (원)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step={10000}
+                    value={editablePlan.minCashBuffer}
+                    onChange={(e) =>
+                      setEditablePlan((prev) => ({
+                        ...prev,
+                        minCashBuffer: e.target.value,
+                      }))
+                    }
+                    className="w-full min-h-[40px] px-3 rounded-xl border-2 border-[#D9D9D4] bg-[#FAF8F2] text-sm font-extrabold"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-extrabold text-[#5A5E5B] mb-1">
+                  나만의 다음 10일 다짐 메모
+                </label>
+                <input
+                  type="text"
+                  maxLength={60}
+                  value={editablePlan.memo}
+                  onChange={(e) =>
+                    setEditablePlan((prev) => ({ ...prev, memo: e.target.value }))
+                  }
+                  className="w-full min-h-[40px] px-3 rounded-xl border-2 border-[#D9D9D4] bg-[#FAF8F2] text-xs sm:text-sm font-bold"
+                />
+              </div>
             </div>
 
             <button
               type="button"
-              onClick={handleReset}
+              onClick={handleSaveEditedPlan}
               style={{ backgroundColor: '#FEE500', color: '#3C1E1E' }}
-              className="w-full min-h-[50px] rounded-2xl text-base font-extrabold cursor-pointer"
+              className="w-full min-h-[50px] rounded-2xl text-sm sm:text-base font-extrabold cursor-pointer shadow-sm"
             >
-              새로운 30일 챌린지 다시 시작하기
+              최종 계획 저장하고 {cycleAnalysis.cycleNumber + 1}번째 10일 주기 시작하기
             </button>
           </div>
         </div>
       )}
+
+      {/* 지난 10일 주기 기록 보존 모달 */}
+      {showCycleHistoryModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 bg-black/45 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
+          onClick={() => setShowCycleHistoryModal(false)}
+        >
+          <div
+            className="w-full max-w-lg max-h-[85vh] overflow-y-auto rounded-[32px] border-2 border-[#D9D9D4] bg-white p-6 space-y-4 shadow-2xl animate-modal-in text-[#333634]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-extrabold">📜 지난 10일 주기 기록 ({cycleHistory.length}건)</h3>
+              <button
+                type="button"
+                onClick={() => setShowCycleHistoryModal(false)}
+                className="w-9 h-9 rounded-full bg-[#F2F0E9] font-bold cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              {cycleHistory.map((item) => (
+                <div
+                  key={item.cycleNumber}
+                  className="p-4 rounded-2xl border-2 border-[#D9D9D4] bg-[#F2F0E9]/70 space-y-1.5 text-xs"
+                >
+                  <div className="flex items-center justify-between font-extrabold">
+                    <span>{item.cycleNumber}번째 10일 주기 (Day {item.recordedAtDay} 완료)</span>
+                    <span className="px-2 py-0.5 rounded-full bg-[#FEE500] text-[#3C1E1E]">
+                      실천도 {item.summaryStats.adherenceScore}%
+                    </span>
+                  </div>
+                  <div className="font-bold text-[#4F544F]">
+                    이전 계획: {item.previousPlan.title} → 채택 계획: {item.adoptedPlan.title} (저축{' '}
+                    {item.adoptedPlan.targetSaveDays}회)
+                  </div>
+                  <div className="text-[#5A5E5B]">판단: {item.planJudgment}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 체험형 튜토리얼 (실제 화면 버튼을 눌러서 익히기 + 스킵 버튼) */}
+      <InteractiveTutorialGuide
+        isOpen={tutorialStep >= 0 && tutorialStep < WHATIF_TUTORIAL_STEPS.length}
+        stepIndex={Math.max(0, tutorialStep)}
+        totalSteps={WHATIF_TUTORIAL_STEPS.length}
+        title={WHATIF_TUTORIAL_STEPS[Math.max(0, tutorialStep)]?.title}
+        description={WHATIF_TUTORIAL_STEPS[Math.max(0, tutorialStep)]?.description}
+        actionHint={WHATIF_TUTORIAL_STEPS[Math.max(0, tutorialStep)]?.actionHint}
+        characterImage={character.image}
+        characterName={character.name}
+        onSkip={finishTutorial}
+      />
+
+      {/* 목표 달성 특별 축하 애니메이션 (중복 방지) */}
+      <GoalCelebrationOverlay
+        isOpen={Boolean(celebrationData)}
+        badgeText={celebrationData?.badgeText}
+        title={celebrationData?.title}
+        subtitle={celebrationData?.subtitle}
+        characterImage={character.image}
+        characterName={character.name}
+        onClose={() => setCelebrationData(null)}
+      />
+
+      <FloatingCharacterBuddy characterId={characterId} />
     </div>
   );
 }

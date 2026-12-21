@@ -1,4 +1,4 @@
-export const MAX_DAYS = 30;
+export const CYCLE_DAYS = 10;
 
 export const SHOP_PROPERTIES = [
   {
@@ -77,12 +77,212 @@ export const ACHIEVEMENT_BADGES = [
     desc: '부동산 자산을 2개 이상 보유하기',
   },
   {
-    id: 'marathon_30',
+    id: 'marathon_10',
     emoji: '🏁',
-    title: '한 달(30일) 완주자',
-    desc: '30일 동안 파산 없이 끝까지 살아남기',
+    title: '10일 계획 완주자',
+    desc: '10일 계획 주기를 파산 없이 성공적으로 완주하기',
   },
 ];
+
+export const PLAN_STRATEGIES = [
+  {
+    id: 'save',
+    title: '선저축 집중 플랜',
+    desc: '여유 현금으로 매일 안전 예금을 차곡차곡 쌓아요.',
+  },
+  {
+    id: 'liquidity',
+    title: '현금 유동성 방어 플랜',
+    desc: '고지서 마감 전 현금을 넉넉히 남겨 연체·대출을 막아요.',
+  },
+  {
+    id: 'wellness',
+    title: '체력·멘탈 회복 플랜',
+    desc: '침대 휴식을 챙겨 체력과 스트레스를 안정적으로 관리해요.',
+  },
+  {
+    id: 'asset',
+    title: '자산 확장 플랜',
+    desc: '종잣돈을 모아 새 부동산 자산으로 일일 수익을 늘려요.',
+  },
+];
+
+export const INITIAL_TEN_DAY_PLAN = {
+  strategyId: 'liquidity',
+  title: '현금 유동성 방어 플랜',
+  targetSaveDays: 3,
+  minCashBuffer: 50000,
+  memo: '고지서 마감 전 최소 현금 50,000원을 남겨두고 무리하지 않게 저축하기',
+};
+
+/**
+ * 최근 10일간 활동 기록과 목표 달성 정도를 분석하여
+ * 기존 계획의 적절성을 판단하고, 무리하지 않는 다음 10일 계획을 제안합니다.
+ */
+export function analyzeTenDayCycle({
+  cycleNumber,
+  cycleLogs = [],
+  previousPlan = INITIAL_TEN_DAY_PLAN,
+  cash,
+  savings,
+  debt,
+  condition,
+  stress,
+  creditIndex,
+  ownedIds,
+}) {
+  const saveDays = cycleLogs.filter((l) => l.saved).length;
+  const workDays = cycleLogs.filter((l) => l.worked).length;
+  const restDays = cycleLogs.filter((l) => l.rested).length;
+  const billPaidCount = cycleLogs.filter((l) => l.billPaid).length;
+  const avgCondition =
+    cycleLogs.length > 0
+      ? Math.round(cycleLogs.reduce((s, l) => s + l.condition, 0) / cycleLogs.length)
+      : condition;
+  const avgStress =
+    cycleLogs.length > 0
+      ? Math.round(cycleLogs.reduce((s, l) => s + l.stress, 0) / cycleLogs.length)
+      : stress;
+
+  const targetSaveDays = Math.max(1, Number(previousPlan?.targetSaveDays) || 3);
+  const saveRate = Math.min(100, Math.round((saveDays / targetSaveDays) * 100));
+  const bufferKept = cash >= (Number(previousPlan?.minCashBuffer) || 50000);
+  const adherenceScore = Math.min(
+    100,
+    Math.round(
+      saveRate * 0.45 +
+        (debt === 0 ? 25 : 5) +
+        (bufferKept ? 15 : 5) +
+        (avgCondition >= 55 ? 15 : 5)
+    )
+  );
+
+  // 잘 실천한 부분 & 부족했던 부분 구분
+  const strengths = [];
+  const improvements = [];
+
+  if (saveDays >= targetSaveDays) {
+    strengths.push(`저축 목표(${targetSaveDays}일)를 ${saveDays}일 달성해 계획 실천력이 매우 높았어요.`);
+  } else if (saveDays > 0) {
+    strengths.push(`바쁜 일정 속에서도 ${saveDays}일 동안 예금 적립을 꾸준히 이어갔어요.`);
+  }
+  if (debt === 0) {
+    strengths.push('긴급 대출 0원으로 건전한 재무 상태를 지켰어요.');
+  } else {
+    improvements.push(`긴급 대출(${debt.toLocaleString()}원)이 발생해 다음 주기에는 현금 방어가 필요해요.`);
+  }
+  if (bufferKept) {
+    strengths.push(`최소 비상 현금(${(previousPlan?.minCashBuffer || 50000).toLocaleString()}원) 이상을 안정적으로 유지했어요.`);
+  } else {
+    improvements.push('고지서 마감 전 현금 여유가 부족해 유동성 압박이 있었어요.');
+  }
+  if (avgStress >= 55 || avgCondition <= 45) {
+    improvements.push(`평균 체력(${avgCondition}%)이 낮고 스트레스(${avgStress}%)가 높아 휴식 배분이 부족했어요.`);
+  } else if (restDays > 0) {
+    strengths.push(`체력(${avgCondition}%)과 스트레스(${avgStress}%) 균형을 안정적으로 관리했어요.`);
+  }
+  if (billPaidCount >= 2) {
+    strengths.push(`5일 주기 고지서를 ${billPaidCount}회 제때 납부해 신용을 지켰어요.`);
+  }
+  if (saveDays < targetSaveDays) {
+    improvements.push(`저축 목표(${targetSaveDays}일) 중 ${saveDays}일만 달성되어 목표 빈도를 현실적으로 조정하면 좋아요.`);
+  }
+
+  if (strengths.length === 0) {
+    strengths.push(`${cycleNumber}번째 10일 주기를 끝까지 완주하며 경제 흐름을 경험했어요.`);
+  }
+  if (improvements.length === 0) {
+    improvements.push('전반적인 균형이 아주 좋아요! 무리하지 않는 선에서 다음 단계로 확장해 보세요.');
+  }
+
+  // 기존 계획 적절성 판단
+  let planJudgment = '적정함';
+  let judgmentDetail = `지난 계획('${previousPlan.title}')의 실천도는 ${adherenceScore}%로 현재 생활 패턴에 잘 맞았어요.`;
+  if (adherenceScore < 55 || debt > 0 || avgStress >= 65) {
+    planJudgment = '조정 필요 (다소 버거움)';
+    judgmentDetail = `실천도 ${adherenceScore}%로, 지출 압박이나 체력 소모가 커서 목표 강도를 조금 낮추고 현금·휴식 비중을 늘릴 필요가 있어요.`;
+  } else if (adherenceScore >= 85 && cash >= 180000 && debt === 0) {
+    planJudgment = '여유 있음 (한 단계 확장 추천)';
+    judgmentDetail = `실천도 ${adherenceScore}%로 매우 안정적이에요! 무리 없는 범위에서 저축이나 자산 비중을 소폭 늘려볼 수 있어요.`;
+  }
+
+  // 실제 기록 기반, 무리하지 않는 새 10일 계획 제안
+  let nextStrategyId = previousPlan?.strategyId || 'liquidity';
+  let nextTargetSaveDays = targetSaveDays;
+  let nextMinCashBuffer = Number(previousPlan?.minCashBuffer) || 50000;
+  let nextMemo = '';
+
+  if (avgStress >= 55 || avgCondition <= 50) {
+    nextStrategyId = 'wellness';
+    nextTargetSaveDays = Math.max(2, Math.min(4, saveDays + 1));
+    nextMinCashBuffer = 60000;
+    nextMemo = '하루에 최소 1번은 체력을 살피며 무리하지 않게 저축·근무를 병행하기';
+  } else if (debt > 0 || !bufferKept) {
+    nextStrategyId = 'liquidity';
+    nextTargetSaveDays = Math.max(2, Math.min(4, saveDays));
+    nextMinCashBuffer = 70000;
+    nextMemo = '대출 상환과 고지서 대비 현금 70,000원 확보를 최우선으로 두기';
+  } else if (ownedIds.length < 2 && cash + savings >= 290000 && adherenceScore >= 75) {
+    nextStrategyId = 'asset';
+    nextTargetSaveDays = Math.min(5, Math.max(3, saveDays));
+    nextMinCashBuffer = 60000;
+    nextMemo = '안정적인 현금 여유를 지키면서 소규모 임대/상업 자산 1곳 늘려보기';
+  } else {
+    nextStrategyId = 'save';
+    nextTargetSaveDays = Math.min(6, Math.max(2, saveDays + (saveDays >= targetSaveDays ? 1 : 0)));
+    nextMinCashBuffer = 55000;
+    nextMemo = '무리 없는 빈도로 안전 예금을 적립하며 신용과 현금 흐름 유지하기';
+  }
+
+  const strategyMeta = PLAN_STRATEGIES.find((s) => s.id === nextStrategyId) || PLAN_STRATEGIES[1];
+
+  const suggestedPlan = {
+    strategyId: strategyMeta.id,
+    title: strategyMeta.title,
+    targetSaveDays: nextTargetSaveDays,
+    minCashBuffer: nextMinCashBuffer,
+    memo: nextMemo,
+  };
+
+  // 이전 계획 vs 새 계획 달라진 점 정리
+  const changes = [];
+  if (previousPlan.title !== suggestedPlan.title) {
+    changes.push(`집중 전략: "${previousPlan.title}" → "${suggestedPlan.title}"`);
+  } else {
+    changes.push(`집중 전략: "${suggestedPlan.title}" 유지 (안정적 흐름 반영)`);
+  }
+  if (targetSaveDays !== suggestedPlan.targetSaveDays) {
+    changes.push(`10일간 목표 저축 횟수: ${targetSaveDays}회 → ${suggestedPlan.targetSaveDays}회`);
+  }
+  if ((previousPlan.minCashBuffer || 50000) !== suggestedPlan.minCashBuffer) {
+    changes.push(
+      `비상 현금 기준: ${(previousPlan.minCashBuffer || 50000).toLocaleString()}원 → ${suggestedPlan.minCashBuffer.toLocaleString()}원`
+    );
+  }
+  if (changes.length === 1) {
+    changes.push(`실천 목표: 최근 ${saveDays}일 저축·${workDays}일 근무 패턴에 맞춰 난이도를 미세 조정했어요.`);
+  }
+
+  return {
+    cycleNumber,
+    summaryStats: {
+      saveDays,
+      workDays,
+      restDays,
+      billPaidCount,
+      avgCondition,
+      avgStress,
+      adherenceScore,
+      creditGradeIndex: creditIndex,
+    },
+    planJudgment,
+    judgmentDetail,
+    strengths,
+    improvements,
+    changes,
+    suggestedPlan,
+  };
+}
 
 export function evaluateWhatIfEnding({
   cash,

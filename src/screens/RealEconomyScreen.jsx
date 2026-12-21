@@ -3,13 +3,16 @@ import { fetchMarketIndicators } from '../services/ecosApi';
 import { fetchProductMarketAnalysis } from '../services/marketPriceService';
 import HangingWoodSign from '../components/common/HangingWoodSign';
 import WasabiLogoBadge from '../components/common/WasabiLogoBadge';
+import BgmControl from '../components/common/BgmControl';
 import FloatingCharacterBuddy from '../components/common/FloatingCharacterBuddy';
+import GoalCelebrationOverlay from '../components/common/GoalCelebrationOverlay';
 import WishlistMarketAnalyzer from '../components/realEconomy/WishlistMarketAnalyzer';
 import ConsumptionDiaryCard from '../components/realEconomy/ConsumptionDiaryCard';
 import { getCharacter } from '../constants/characters';
 
 const REAL_ECONOMY_CONFIG_KEY = 'wasabi_real_economy_config_v1';
 const REAL_ECONOMY_LEDGER_KEY = 'wasabi_real_economy_diary_v1';
+const REAL_ECONOMY_CELEBRATED_KEY = 'wasabi_real_celebrated_goals_v1';
 
 function loadSavedConfig() {
   try {
@@ -217,6 +220,7 @@ export default function RealEconomyScreen({
   pinnedGoal,
   setPinnedGoal,
   characterId,
+  bgmControl,
 }) {
   const todayStr = useMemo(() => toLocalDateString(new Date()), []);
   const character = getCharacter(characterId);
@@ -354,12 +358,59 @@ export default function RealEconomyScreen({
 
   // 단계별 분석 상태: 이전 방문에서 위시리스트 저장 완료 시 바로 분석 표시
   const [hasAnalyzed, setHasAnalyzed] = useState(wasSavedPreviously);
-  const [isDeepOpen, setIsDeepOpen] = useState(false);
+  const [isDeepOpen, setIsDeepOpen] = useState(wasSavedPreviously);
   const [productAnalysis, setProductAnalysis] = useState(null);
   const [loadingAnalysis, setLoadingAnalysis] = useState(false);
 
-  // 우측 하단 캐릭터 클릭 시 뜨는 구매·저축 결론 팝업
+  // 우측 하단 캐릭터 클릭 시 뜨는 구매·저축 결론 팝업 & 목표 달성 축하
   const [showPlannerPopup, setShowPlannerPopup] = useState(false);
+  const [celebrationGoal, setCelebrationGoal] = useState(null);
+  const [celebratedGoals, setCelebratedGoals] = useState(() => {
+    try {
+      const raw = localStorage.getItem(REAL_ECONOMY_CELEBRATED_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return [];
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(REAL_ECONOMY_CELEBRATED_KEY, JSON.stringify(celebratedGoals));
+    } catch {
+      // ignore storage errors
+    }
+  }, [celebratedGoals]);
+
+  // 현재 보유 자금 + 소비 일기 순변동이 목표 금액에 도달했을 때 1회만 축하 애니메이션 실행
+  useEffect(() => {
+    const targetAmt = Number(goalAmount) || 0;
+    const trimmedName = (goalName || '').trim();
+    if (!trimmedName || targetAmt <= 0 || !isAllowanceConfigured) return;
+
+    let netDelta = 0;
+    diaryEntries.forEach((entry) => {
+      const amt = Number(entry.amount) || 0;
+      if (entry.type === 'income' || entry.type === 'savings') netDelta += amt;
+      else netDelta -= amt;
+    });
+
+    const totalAchievedMoney = Math.max(0, (Number(currentMoney) || 0) + netDelta);
+    const goalKey = `real:${trimmedName}:${targetAmt}`;
+
+    if (totalAchievedMoney >= targetAmt && !celebratedGoals.includes(goalKey)) {
+      setCelebratedGoals((prev) => [...prev, goalKey]);
+      setCelebrationGoal({
+        name: trimmedName,
+        amount: targetAmt,
+        totalMoney: totalAchievedMoney,
+      });
+    }
+  }, [goalName, goalAmount, currentMoney, diaryEntries, isAllowanceConfigured, celebratedGoals]);
 
   const persistWishlistConfig = (override = {}) => {
     try {
@@ -434,13 +485,19 @@ export default function RealEconomyScreen({
   };
 
   const runProductAnalysis = async (queryName, amountOverride) => {
+    const trimmedQuery = String(queryName || goalName || '').trim();
+    const isSameAsGoal = trimmedQuery.toLowerCase() === String(goalName || '').trim().toLowerCase();
+    const resolvedFallback =
+      amountOverride ?? (isSameAsGoal ? goalAmount : 180000);
+
     setLoadingAnalysis(true);
     try {
-      const result = await fetchProductMarketAnalysis(queryName || goalName, {
-        fallbackAmount: amountOverride ?? goalAmount,
+      const result = await fetchProductMarketAnalysis(trimmedQuery, {
+        fallbackAmount: resolvedFallback,
         marketIndicators: effectiveMarket,
       });
       setProductAnalysis(result);
+      setIsDeepOpen(true);
     } catch (error) {
       console.error('품목 시세 분석 실패:', error);
     } finally {
@@ -454,6 +511,7 @@ export default function RealEconomyScreen({
     persistWishlistConfig({ isWishlistSaved: true });
     await runProductAnalysis(goalName, goalAmount);
     setHasAnalyzed(true);
+    setIsDeepOpen(true);
   };
 
   // 소비 일기 내용을 반영해 아래 시세/저축 분석 업데이트
@@ -676,15 +734,26 @@ export default function RealEconomyScreen({
             <WasabiLogoBadge theme={theme} />
           </div>
 
-          <span
-            className="px-3.5 py-1.5 rounded-full text-xs font-extrabold border border-white/50 shadow-sm"
-            style={{
-              backgroundColor: theme.headerBtnBg,
-              color: theme.headerBtnText,
-            }}
-          >
-            {playerName}님
-          </span>
+          <div className="flex items-center gap-2">
+            {bgmControl && (
+              <BgmControl
+                isPlaying={bgmControl.isPlaying}
+                onToggle={bgmControl.onToggle}
+                volume={bgmControl.volume}
+                onVolumeChange={bgmControl.onVolumeChange}
+                theme={theme}
+              />
+            )}
+            <span
+              className="px-3.5 py-1.5 rounded-full text-xs font-extrabold border border-white/50 shadow-sm"
+              style={{
+                backgroundColor: theme.headerBtnBg,
+                color: theme.headerBtnText,
+              }}
+            >
+              {playerName}님
+            </span>
+          </div>
         </div>
 
         {/* 중앙 매달린 나무 표지판 (클릭 불가, 톤다운 파스텔 브라운) */}
@@ -798,15 +867,29 @@ export default function RealEconomyScreen({
           />
         ) : (
           <section
-            className="p-5 sm:p-7 rounded-3xl shadow-md border-2"
+            className="p-5 sm:p-7 rounded-3xl shadow-lg border-[3px] transition-all"
             style={{
               backgroundColor: theme.cardBg,
-              borderColor: theme.cardBorder,
+              borderColor: theme.accentBorder,
               color: theme.heroText,
             }}
           >
-            <div className="flex items-center justify-between gap-2 mb-1">
-              <h2 className="text-xl sm:text-2xl font-extrabold">🚩 위시리스트 목표 설정</h2>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span
+                  className="px-3 py-1 rounded-full text-xs font-extrabold border shadow-xs"
+                  style={{
+                    backgroundColor: theme.accentBg,
+                    color: theme.accentText,
+                    borderColor: theme.accentBorder,
+                  }}
+                >
+                  STEP 1 · 핵심 목표
+                </span>
+                <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
+                  🚩 위시리스트 목표 정하기
+                </h2>
+              </div>
               <div className="flex items-center gap-2">
                 {flagPinnedNotice && (
                   <span className="text-xs font-extrabold text-emerald-600">
@@ -1531,6 +1614,17 @@ export default function RealEconomyScreen({
           </div>
         </div>
       )}
+
+      {/* 목표 달성 특별 축하 애니메이션 (1회성) */}
+      <GoalCelebrationOverlay
+        isOpen={Boolean(celebrationGoal)}
+        badgeText="실생활 목표 달성!"
+        title={`${celebrationGoal?.name || '목표'} 금액을 모았어요!`}
+        subtitle={`목표 금액 ${Number(celebrationGoal?.amount || 0).toLocaleString()}원을 넘겨 현재 ${Number(celebrationGoal?.totalMoney || 0).toLocaleString()}원을 달성했어요!`}
+        characterImage={character.image}
+        characterName={character.name}
+        onClose={() => setCelebrationGoal(null)}
+      />
     </div>
   );
 }

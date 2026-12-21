@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { auth } from '../firebase';
 import { signOut } from 'firebase/auth';
 import HangingWoodSign from '../components/common/HangingWoodSign';
 import WasabiLogoBadge from '../components/common/WasabiLogoBadge';
+import BgmControl from '../components/common/BgmControl';
 import { CHARACTERS, getCharacter } from '../constants/characters';
 import realEconomyBtnImg from '../assets/real-economy-btn.png';
 import pricelessBtnImg from '../assets/priceless-btn.png';
@@ -18,11 +19,66 @@ export default function HomeScreen({
   setPinnedGoal,
   characterId,
   setCharacterId,
+  bgmControl,
 }) {
   const fallbackName = auth.currentUser?.email?.split('@')[0] || '경제탐험가';
   const [nameInput, setNameInput] = useState(playerName || fallbackName);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [showGoalAnalysisModal, setShowGoalAnalysisModal] = useState(false);
   const [settingsSavedNotice, setSettingsSavedNotice] = useState(false);
+
+  const goalProgressSummary = useMemo(() => {
+    const targetAmount = Math.max(0, Number(pinnedGoal?.amount) || 0);
+    let baseMoney = 0;
+    let startDate = '';
+    let endDate = '';
+
+    try {
+      const rawCfg = localStorage.getItem('wasabi_real_economy_config_v1');
+      if (rawCfg) {
+        const cfg = JSON.parse(rawCfg);
+        baseMoney = Math.max(0, Number(cfg?.currentMoney) || 0);
+        startDate = cfg?.startDate || '';
+        endDate = cfg?.endDate || '';
+      }
+    } catch {
+      // ignore storage errors
+    }
+
+    let diaryNet = 0;
+    let diaryCount = 0;
+    try {
+      const rawDiary = localStorage.getItem('wasabi_real_economy_diary_v1');
+      if (rawDiary) {
+        const list = JSON.parse(rawDiary);
+        if (Array.isArray(list)) {
+          diaryCount = list.length;
+          list.forEach((entry) => {
+            const amt = Number(entry?.amount) || 0;
+            if (entry?.type === 'income' || entry?.type === 'savings') diaryNet += amt;
+            else diaryNet -= amt;
+          });
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+
+    const currentSaved = Math.max(0, baseMoney + diaryNet);
+    const progressPct =
+      targetAmount > 0 ? Math.min(100, Math.round((currentSaved / targetAmount) * 100)) : 0;
+    const remaining = Math.max(0, targetAmount - currentSaved);
+
+    return {
+      targetAmount,
+      currentSaved,
+      progressPct,
+      remaining,
+      startDate,
+      endDate,
+      diaryCount,
+    };
+  }, [pinnedGoal, showGoalAnalysisModal]);
 
   useEffect(() => {
     if (playerName) setNameInput(playerName);
@@ -92,7 +148,16 @@ export default function HomeScreen({
         <div className="max-w-6xl mx-auto flex items-center justify-between gap-3">
           <WasabiLogoBadge theme={theme} />
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {bgmControl && (
+              <BgmControl
+                isPlaying={bgmControl.isPlaying}
+                onToggle={bgmControl.onToggle}
+                volume={bgmControl.volume}
+                onVolumeChange={bgmControl.onVolumeChange}
+                theme={theme}
+              />
+            )}
             <button
               type="button"
               onClick={openSettings}
@@ -119,18 +184,19 @@ export default function HomeScreen({
           </div>
         </div>
 
-        {/* 중앙 상단에 크게 매달린 나무 표지판 (목표 미선택 시 "뭐살래?" 클릭 → 실생활 경제 이동, 목표 설정 시 클릭 비활성화) */}
+        {/* 중앙 상단에 크게 매달린 나무 표지판 (미설정 시 실생활 경제 이동, 설정 시 목표 진행도 분석창 열기) */}
         <HangingWoodSign
           goal={pinnedGoal}
           onEmptyClick={() => handleNavigate('realEconomy')}
+          onGoalClick={() => setShowGoalAnalysisModal(true)}
         />
       </header>
 
-      <main className="relative z-10 flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 pt-32 sm:pt-36 pb-8 grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+      <main className="relative z-10 flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 pt-32 sm:pt-36 pb-8 grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
         {/* 좌측 열: 박스(배경/테두리) 없이 배경 위에 글자만 자연스럽게 배치 */}
         <aside className="lg:col-span-4 order-1 flex flex-col justify-between min-h-[240px] lg:min-h-[460px]">
-          {/* 캐릭터 귀 위치와 가로로 맞춘 왼쪽 중간 환영 문구 (목표 표지판과 겹치지 않게 배치) */}
-          <div className="pt-2 lg:pt-12 space-y-2.5">
+          {/* 환영 문구 */}
+          <div className="pt-2 lg:pt-16 space-y-2.5">
             <p
               className="text-sm sm:text-base font-extrabold tracking-widest uppercase"
               style={{
@@ -264,14 +330,14 @@ export default function HomeScreen({
           </blockquote>
         </aside>
 
-        {/* 정 가운데: 선택한 캐릭터 (좌우·상하 중앙 정렬, 상단 표지판과 수직 축 일치) */}
-        <section className="lg:col-span-4 order-2 flex flex-col items-center justify-center py-2">
+        {/* 정 가운데: 환영 문구와 3개 버튼 사이의 정중앙에 위치한 캐릭터 */}
+        <section className="lg:col-span-4 order-2 flex flex-col items-center justify-center lg:-translate-y-4 py-2">
           <img
             key={character.id}
             src={character.image}
             alt={character.name}
             draggable={false}
-            className="w-56 sm:w-72 lg:w-[320px] max-w-full max-h-[46vh] object-contain animate-float motion-reduce:animate-none drop-shadow-[0_14px_14px_rgba(80,60,120,0.35)] select-none"
+            className="w-56 sm:w-72 lg:w-[310px] max-w-full max-h-[46vh] object-contain animate-float motion-reduce:animate-none drop-shadow-[0_14px_14px_rgba(80,60,120,0.35)] select-none"
           />
           <span
             className="mt-2 px-5 py-1.5 rounded-full border-[3px] text-sm font-extrabold shadow-md transition-all"
@@ -285,13 +351,13 @@ export default function HomeScreen({
           </span>
         </section>
 
-        {/* 우측: 진입 버튼 */}
-        <section className="lg:col-span-4 order-3 flex flex-col justify-center lg:-translate-y-4 gap-5 pb-2">
+        {/* 우측: 진입 버튼 (실생활 경제와 하단 2버튼 사이 간격 좁게) */}
+        <section className="lg:col-span-4 order-3 flex flex-col justify-center lg:translate-x-14 lg:-translate-y-20 gap-0.5 pb-2 lg:scale-[1.18] lg:origin-center">
           <button
             type="button"
             onClick={() => handleNavigate('realEconomy')}
             aria-label="실생활 경제"
-            className="w-full cursor-pointer transition-transform hover:-translate-y-1.5 hover:scale-[1.03] active:translate-y-0.5 active:scale-[0.99] focus:outline-none"
+            className="w-full scale-[1.12] origin-bottom cursor-pointer transition-transform hover:-translate-y-1.5 hover:scale-[1.15] active:translate-y-0 active:scale-[1.09] focus:outline-none"
           >
             <img
               src={realEconomyBtnImg}
@@ -301,7 +367,7 @@ export default function HomeScreen({
             />
           </button>
 
-          <div className="grid grid-cols-2 gap-4 items-center">
+          <div className="grid grid-cols-2 gap-6 items-center mt-1">
             <button
               type="button"
               onClick={() => handleNavigate('priceless')}
@@ -312,7 +378,7 @@ export default function HomeScreen({
                 src={pricelessBtnImg}
                 alt="Priceless"
                 draggable={false}
-                className="w-full h-auto object-contain drop-shadow-[0_8px_14px_rgba(70,60,110,0.3)] select-none"
+                className="w-full h-auto object-contain scale-[1.18] drop-shadow-[0_8px_14px_rgba(70,60,110,0.3)] select-none"
               />
             </button>
             <button
@@ -325,7 +391,7 @@ export default function HomeScreen({
                 src={whatIfBtnImg}
                 alt="What If?"
                 draggable={false}
-                className="w-full h-auto object-contain scale-x-[1.04] scale-y-[1.22] drop-shadow-[0_8px_14px_rgba(70,60,110,0.3)] select-none"
+                className="w-full h-auto object-contain scale-x-[1.25] scale-y-[1.45] drop-shadow-[0_8px_14px_rgba(70,60,110,0.3)] select-none"
               />
             </button>
           </div>
@@ -448,6 +514,153 @@ export default function HomeScreen({
             >
               닫기
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* 상단 목표 클릭 시 열리는 목표 달성 진행도 분석 모달 (상단 캐릭터 아이콘 포함) */}
+      {showGoalAnalysisModal && pinnedGoal?.name && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 bg-[#2d243f]/55 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
+          onClick={() => setShowGoalAnalysisModal(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-[34px] border-4 shadow-2xl p-6 sm:p-7 space-y-5 animate-modal-in"
+            style={{
+              backgroundColor: theme.cardBg,
+              borderColor: theme.accentBorder,
+              color: theme.heroText,
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* 상단 캐릭터 아이콘 & 목표 타이틀 */}
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3.5">
+                <div
+                  className="w-16 h-16 rounded-2xl border-2 flex items-center justify-center shrink-0 p-1 shadow-sm"
+                  style={{
+                    background: theme.heroGradient,
+                    borderColor: theme.cardBorder,
+                  }}
+                >
+                  <img
+                    src={character.image}
+                    alt={character.name}
+                    draggable={false}
+                    className="w-14 h-14 object-contain animate-float"
+                  />
+                </div>
+                <div>
+                  <span
+                    className="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-extrabold border mb-1"
+                    style={{
+                      backgroundColor: theme.softBg,
+                      borderColor: theme.cardBorder,
+                      color: theme.heroText,
+                    }}
+                  >
+                    {character.name}의 목표 진행 분석
+                  </span>
+                  <h3 className="text-xl font-extrabold leading-tight">{pinnedGoal.name}</h3>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowGoalAnalysisModal(false)}
+                aria-label="목표 분석 닫기"
+                className="w-9 h-9 rounded-full bg-black/5 hover:bg-black/10 font-bold cursor-pointer shrink-0"
+              >
+                ✕
+              </button>
+            </div>
+
+            {/* 시각적 진행도 게이지 바 */}
+            <div
+              className="p-4 rounded-3xl border-2 space-y-3"
+              style={{ backgroundColor: theme.softBg, borderColor: theme.cardBorder }}
+            >
+              <div className="flex items-end justify-between">
+                <span className="text-xs font-extrabold opacity-80">목표 달성 진행률</span>
+                <span
+                  className="text-2xl sm:text-3xl font-extrabold"
+                  style={{ color: theme.nameHighlightColor }}
+                >
+                  {goalProgressSummary.progressPct}%
+                </span>
+              </div>
+
+              <div className="w-full h-4 rounded-full bg-white border border-black/10 overflow-hidden p-0.5">
+                <div
+                  className="h-full rounded-full transition-all duration-700"
+                  style={{
+                    width: `${goalProgressSummary.progressPct}%`,
+                    background: `linear-gradient(90deg, ${theme.accentBg}, ${theme.progressBarBg})`,
+                  }}
+                />
+              </div>
+
+              <div className="grid grid-cols-3 gap-2 text-center pt-1">
+                <div className="p-2.5 rounded-2xl bg-white/90 border border-black/5">
+                  <div className="text-[10px] font-bold opacity-65">현재 모은 금액</div>
+                  <div className="text-xs sm:text-sm font-extrabold mt-0.5">
+                    {goalProgressSummary.currentSaved.toLocaleString()}원
+                  </div>
+                </div>
+                <div className="p-2.5 rounded-2xl bg-white/90 border border-black/5">
+                  <div className="text-[10px] font-bold opacity-65">목표 금액</div>
+                  <div className="text-xs sm:text-sm font-extrabold mt-0.5">
+                    {goalProgressSummary.targetAmount.toLocaleString()}원
+                  </div>
+                </div>
+                <div className="p-2.5 rounded-2xl bg-white/90 border border-black/5">
+                  <div className="text-[10px] font-bold opacity-65">남은 금액</div>
+                  <div className="text-xs sm:text-sm font-extrabold mt-0.5">
+                    {goalProgressSummary.remaining.toLocaleString()}원
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="text-xs sm:text-sm font-bold leading-relaxed px-1">
+              {goalProgressSummary.progressPct >= 100 ? (
+                <span>
+                  🎉 와! 목표 금액을 이미 모두 모았어요! 실생활 경제에서 다음 목표를 정해볼까요?
+                </span>
+              ) : (
+                <span>
+                  💡 {character.name}: &ldquo;지금까지 {goalProgressSummary.progressPct}% 모았어요!
+                  {goalProgressSummary.endDate ? ` (${goalProgressSummary.endDate} 목표)` : ''} 소비 일기를 기록하면 진행률이 바로 반영돼요.&rdquo;
+                </span>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => setShowGoalAnalysisModal(false)}
+                className="min-h-[46px] rounded-2xl border-2 text-sm font-extrabold cursor-pointer"
+                style={{ backgroundColor: theme.softBg, borderColor: theme.cardBorder }}
+              >
+                닫기
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowGoalAnalysisModal(false);
+                  handleNavigate('realEconomy');
+                }}
+                style={{
+                  backgroundColor: theme.primaryBtnBg,
+                  color: theme.primaryBtnText,
+                }}
+                className="min-h-[46px] rounded-2xl text-sm font-extrabold cursor-pointer"
+              >
+                실생활 경제로 이동 →
+              </button>
+            </div>
           </div>
         </div>
       )}

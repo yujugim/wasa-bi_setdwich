@@ -5,9 +5,11 @@ import React from 'react';
  * - 목표가 없을 때("뭐살래?")는 클릭 시 실생활 경제로 이동 가능 (onEmptyClick 전달 시)
  * - 목표가 설정되면 클릭 불가(pointer-events-none)로 전환되며, 목표가 비워지면 다시 활성화
  */
-export default function HangingWoodSign({ goal, onEmptyClick, className = '' }) {
+export default function HangingWoodSign({ goal, onEmptyClick, onGoalClick, className = '' }) {
   const hasGoal = Boolean(goal && goal.name && goal.name.trim());
   const canClickEmpty = !hasGoal && typeof onEmptyClick === 'function';
+  const canClickGoal = hasGoal && typeof onGoalClick === 'function';
+  const clickHandler = canClickEmpty ? onEmptyClick : canClickGoal ? onGoalClick : null;
 
   const signStyle = {
     backgroundColor: '#ccb59d',
@@ -59,11 +61,15 @@ export default function HangingWoodSign({ goal, onEmptyClick, className = '' }) 
         <span className="absolute -top-3 left-7 w-1.5 h-6 rounded-full bg-[#967e68] shadow-sm pointer-events-none" />
         <span className="absolute -top-3 right-7 w-1.5 h-6 rounded-full bg-[#967e68] shadow-sm pointer-events-none" />
 
-        {canClickEmpty ? (
+        {clickHandler ? (
           <button
             type="button"
-            onClick={onEmptyClick}
-            aria-label="목표 정하러 실생활 경제로 이동하기"
+            onClick={clickHandler}
+            aria-label={
+              hasGoal
+                ? `현재 목표 ${goal.name} 달성 현황 보기`
+                : '목표 정하러 실생활 경제로 이동하기'
+            }
             className="relative mt-2.5 block min-w-[210px] sm:min-w-[290px] max-w-[300px] sm:max-w-[420px] px-7 py-3 sm:px-9 sm:py-3.5 rounded-3xl border-[4px] border-[#8d745e] text-center shadow-[0_7px_0_rgba(141,116,94,0.28)] pointer-events-auto cursor-pointer transition-transform hover:scale-[1.03] active:scale-[0.98] focus:outline-none"
             style={signStyle}
           >

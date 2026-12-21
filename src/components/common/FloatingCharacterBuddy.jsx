@@ -18,7 +18,7 @@ export default function FloatingCharacterBuddy({
   if (!interactive) {
     return (
       <div
-        className="fixed bottom-3 right-3 sm:bottom-5 sm:right-5 z-30 pointer-events-none select-none"
+        className="fixed bottom-16 right-3 sm:bottom-20 sm:right-5 z-30 pointer-events-none select-none"
         aria-hidden="true"
       >
         <div className="relative flex flex-col items-center">
@@ -30,7 +30,7 @@ export default function FloatingCharacterBuddy({
             src={character.image}
             alt={character.name}
             draggable={false}
-            className="w-20 h-20 sm:w-28 sm:h-28 object-contain animate-float drop-shadow-[0_8px_12px_rgba(60,50,100,0.28)]"
+            className="w-32 h-32 sm:w-44 sm:h-44 object-contain animate-float drop-shadow-[0_10px_14px_rgba(60,50,100,0.28)]"
           />
         </div>
       </div>
@@ -38,7 +38,7 @@ export default function FloatingCharacterBuddy({
   }
 
   return (
-    <div className="fixed bottom-3 right-3 sm:bottom-5 sm:right-5 z-40 select-none">
+    <div className="fixed bottom-16 right-3 sm:bottom-20 sm:right-5 z-40 select-none">
       <button
         type="button"
         onClick={onClick}
@@ -65,7 +65,7 @@ export default function FloatingCharacterBuddy({
           src={character.image}
           alt={character.name}
           draggable={false}
-          className="w-24 h-24 sm:w-32 sm:h-32 object-contain animate-float drop-shadow-[0_10px_14px_rgba(60,50,100,0.34)]"
+          className="w-36 h-36 sm:w-48 sm:h-48 object-contain animate-float drop-shadow-[0_12px_16px_rgba(60,50,100,0.34)]"
         />
       </button>
     </div>

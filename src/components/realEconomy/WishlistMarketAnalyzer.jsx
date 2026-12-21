@@ -73,7 +73,7 @@ export default function WishlistMarketAnalyzer({
               {analysis.emoji} {analysis.displayName}
             </h2>
             <p className="text-xs sm:text-sm opacity-80 mt-1">
-              품목을 바꾸어 다시 조회하거나, 아래 <strong>&lsquo;심층 분석&rsquo;</strong> 버튼을 눌러 5가지 상세 분석을 확인하세요.
+              다른 품목을 검색해 시세를 조회하거나, 아래 5가지 상세 시세·요인 분석을 바로 확인하세요.
             </p>
           </div>
 
